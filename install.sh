@@ -47,7 +47,8 @@ printf 'It can install the Panel, Wings, or both.\n'
 printf 'It may change packages, services, firewall rules, and web-server configuration.\n'
 printf 'It does not overwrite an existing panel automatically; inspect your choices carefully.\n\n'
 
-read -r -p "Continue? Type YES: " confirmation
+[[ -e /dev/tty ]] || fail "Run this installer from an interactive terminal."
+read -r -p "Continue? Type YES: " confirmation </dev/tty
 [[ "$confirmation" == "YES" ]] || { info "Cancelled."; exit 0; }
 
 tmp="$(mktemp)"
@@ -58,7 +59,7 @@ curl --fail --location --silent --show-error "$UPSTREAM_INSTALLER" -o "$tmp"
 [[ -s "$tmp" ]] || fail "The upstream installer download was empty."
 
 info "Starting upstream Pterodactyl installer..."
-bash "$tmp"
+bash "$tmp" </dev/tty
 
 green "Upstream installer finished."
 info "Panel/Wings installation is handled by the upstream installer."
