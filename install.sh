@@ -45,7 +45,7 @@ info "Falix-inspired Pterodactyl v1 bootstrap"
 printf '\nThis will launch the Pterodactyl community installer.\n'
 printf 'It can install the Panel, Wings, or both.\n'
 printf 'It may change packages, services, firewall rules, and web-server configuration.\n'
-printf 'It does not overwrite an existing panel automatically; inspect your choices carefully.\n\n'
+printf 'Back up any existing Pterodactyl installation before continuing.\n\n'
 
 [[ -e /dev/tty ]] || fail "Run this installer from an interactive terminal."
 read -r -p "Continue? Type YES: " confirmation </dev/tty
