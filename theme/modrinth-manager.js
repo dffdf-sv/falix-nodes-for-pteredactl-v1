@@ -84,13 +84,13 @@ function addTopNavLink(){
  const link=document.createElement('a');
  link.href='/modrinth';link.dataset.falixModrinthLink='1';link.textContent='Modrinth';
  link.style.cssText='display:inline-flex;align-items:center;padding:10px 14px;margin:0 4px;border-radius:9px;color:inherit;font-weight:600;text-decoration:none;cursor:pointer';
- link.addEventListener('click',e=>{e.preventDefault();history.pushState({falixModrinth:true},'','/modrinth');open();});
+ link.addEventListener('click',e=>{e.preventDefault();const url=new URL(location.href);url.searchParams.set('modrinth','1');history.pushState({falixModrinth:true},'',url.pathname+url.search+url.hash);open();});
  nav.appendChild(link);
 }
 function init(){
  document.body.appendChild(host);$('.launcher').hidden=true;
  addTopNavLink();
- $('.close').addEventListener('click',()=>{close();if(location.pathname==='/modrinth')history.back();});
+ $('.close').addEventListener('click',()=>{close();if(new URLSearchParams(location.search).get('modrinth')==='1')history.back();});
  $('.shade').addEventListener('click',e=>{if(e.target===$('.shade'))close();});
  document.addEventListener('keydown',e=>{if(e.key==='Escape')close();});
  $('#search').addEventListener('click',searchMods);$('#query').addEventListener('keydown',e=>{if(e.key==='Enter')searchMods();});
