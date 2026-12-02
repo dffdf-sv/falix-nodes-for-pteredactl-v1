@@ -134,7 +134,143 @@ PY
     printf "Leave blank to keep the current name.\n"
     local brand
     read -r -p "Panel display name: " brand </dev/tty
-    if [[ -n "$brand" && ! "$brand" =~ ^[A-Za-z0-9][A-Za-z0-9 ._-]{0,39}$ ]]; then
+    local brand_pattern='^[A-Za-z0-9][A-Za-z0-9 ._-]{0,39}    apply_brand_name "$brand"
+
+    chown root:root "$css_file"
+    chmod 0644 "$css_file"
+    cd "$PANEL_DIR"
+    php artisan view:clear
+    php artisan config:clear
+    php artisan cache:clear || true
+    ok "Falix-inspired theme installed in the client and admin panel."
+    info "Original Blade templates are backed up as *.falix-theme.bak."
+}
+
+restore_theme() {
+    choose_panel_dir
+    local assets_dir="$PANEL_DIR/public/themes"
+    local wrapper="$PANEL_DIR/resources/views/templates/wrapper.blade.php"
+    local admin="$PANEL_DIR/resources/views/layouts/admin.blade.php"
+    [[ -f "$wrapper.falix-theme.bak" ]] || fail "No client theme backup found in $PANEL_DIR."
+    [[ -f "$admin.falix-theme.bak" ]] || fail "No admin theme backup found in $PANEL_DIR."
+    cp -a "$wrapper.falix-theme.bak" "$wrapper"
+    cp -a "$admin.falix-theme.bak" "$admin"
+    if [[ -f "$PANEL_DIR/.env.falix-theme-app-name.bak" ]]; then
+        python3 - "$PANEL_DIR/.env" "$PANEL_DIR/.env.falix-theme-app-name.bak" <<'PY'
+import pathlib, sys
+env_path = pathlib.Path(sys.argv[1])
+backup_path = pathlib.Path(sys.argv[2])
+old_line = backup_path.read_text().rstrip("\n")
+lines = [line for line in env_path.read_text().splitlines() if not line.startswith("APP_NAME=")]
+if old_line:
+    lines.append(old_line)
+env_path.write_text("\n".join(lines) + "\n")
+PY
+    fi
+    if [[ -f "$assets_dir/$THEME_ID.css.falix-theme.bak" ]]; then
+        cp -a "$assets_dir/$THEME_ID.css.falix-theme.bak" "$assets_dir/$THEME_ID.css"
+    else
+        rm -f "$assets_dir/$THEME_ID.css"
+    fi
+    cd "$PANEL_DIR"
+    php artisan view:clear
+    php artisan config:clear
+    ok "Original panel templates restored."
+}
+
+run_upstream_installer() {
+    local mode="$1"
+    local tmp
+    tmp="$(mktemp)"
+    if ! confirm "This downloads and runs the Pterodactyl community installer. It can change packages, firewall, NGINX and services."; then
+        rm -f "$tmp"; info "Cancelled."; return 0
+    fi
+    info "Downloading the community Panel/Wings installer..."
+    download_file "$UPSTREAM_INSTALLER" "$tmp"
+    chmod 0700 "$tmp"
+    if [[ "$mode" == "full" ]]; then
+        printf "\nIn the next menu, choose Panel only or Panel + Wings, depending on your setup.\n"
+    else
+        printf "\nIn the next menu, choose Wings only. Do NOT choose Panel.\n"
+    fi
+    printf "The upstream installer will ask its own setup questions.\n\n"
+    if bash "$tmp" </dev/tty; then
+        rm -f "$tmp"
+    else
+        local status=$?
+        rm -f "$tmp"
+        fail "The community installer exited with status $status."
+    fi
+    if confirm "Do you have an existing Pterodactyl v1 panel that should receive the theme?"; then
+        apply_theme
+    else
+        info "Theme step skipped."
+    fi
+}
+
+
+download_egg_catalogues() {
+    local base="/opt/falix-pterodactyl-eggs"
+    local repo
+    if ! confirm "Download the official Pterodactyl game, application and language egg repositories to $base?"; then
+        info "Cancelled."
+        return 0
+    fi
+    if ! command -v git >/dev/null 2>&1; then
+        apt-get update
+        DEBIAN_FRONTEND=noninteractive apt-get install -y git
+    fi
+    mkdir -p "$base"
+    for repo in game-eggs application-eggs generic-eggs; do
+        if [[ -d "$base/$repo/.git" ]]; then
+            info "Updating $repo..."
+            git -C "$base/$repo" pull --ff-only
+        else
+            info "Downloading $repo..."
+            git clone --depth 1 "https://github.com/pterodactyl/$repo.git" "$base/$repo"
+        fi
+    done
+    local count
+    count="$(find "$base" -type f -name '*.json' | wc -l)"
+    ok "Egg repositories downloaded: $count JSON files."
+    info "For Panel v1, import the JSON eggs manually in Admin > Nests > Import Egg."
+    info "Files are stored in $base. Nothing has been inserted into your database."
+}
+
+show_menu() {
+    clear 2>/dev/null || true
+    printf '%b' "$BLUE"
+    cat <<'BANNER'
+  FALIX-INSPIRED PTERODACTYL
+           VERSION 1
+BANNER
+    printf '%b\n\n' "$RESET"
+    printf "  1) Install Panel (or Panel + Wings), then apply theme\n"
+    printf "  2) Skip Panel installation — install Wings only\n"
+    printf "  3) Skip installation — theme an existing Panel\n"
+    printf "  4) Restore the original Panel appearance\n"
+    printf "  5) Download official egg catalogues\n"
+    printf "  0) Exit\n\n"
+    read -r -p "Select an option: " choice </dev/tty
+    case "$choice" in
+        1) run_upstream_installer full ;;
+        2) run_upstream_installer wings ;;
+        3) apply_theme ;;
+        4)
+            if confirm "Restore the original client and admin templates?"; then restore_theme; else info "Cancelled."; fi
+            ;;
+        5) download_egg_catalogues ;;
+        0) exit 0 ;;
+        *) warn "Invalid selection." ;;
+    esac
+}
+
+while true; do
+    show_menu
+    press_enter
+done
+
+    if [[ -n "$brand" && ! "$brand" =~ $brand_pattern ]]; then
         fail "Use a display name with letters, numbers, spaces, dots, underscores or hyphens (maximum 40 characters)."
     fi
     apply_brand_name "$brand"
