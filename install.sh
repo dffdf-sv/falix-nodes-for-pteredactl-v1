@@ -107,7 +107,7 @@ PY
 }
 
 install_theme() {
-    local wrapper admin assets css tmp_css tmp_js tmp_route tmp_controller link_url script_url api_routes controller_dir
+    local wrapper admin assets css tmp_css tmp_js tmp_route tmp_controller link_url script_url api_routes controller_dir route_file controller_file
 
     [[ -f "$PANEL_DIR/artisan" ]] || fail "No Laravel artisan file found in $PANEL_DIR."
     [[ -f "$PANEL_DIR/.env" ]] || fail "No .env file found in $PANEL_DIR."
@@ -123,6 +123,8 @@ install_theme() {
     script_url="/themes/modrinth-manager.js?v=$THEME_VERSION"
     api_routes="$PANEL_DIR/routes/api.php"
     controller_dir="$PANEL_DIR/app/Http/Controllers/Api"
+    route_file="$PANEL_DIR/routes/falix-modrinth.php"
+    controller_file="$controller_dir/FalixModrinthController.php"
     [[ -f "$api_routes" ]] || fail "The Pterodactyl API routes file was not found."
 
     mkdir -p "$assets"
@@ -131,6 +133,8 @@ install_theme() {
     [[ -f "$wrapper.falix-theme.bak" ]] || cp -a "$wrapper" "$wrapper.falix-theme.bak"
     [[ -f "$admin.falix-theme.bak" ]] || cp -a "$admin" "$admin.falix-theme.bak"
     [[ -f "$api_routes.falix-theme.bak" ]] || cp -a "$api_routes" "$api_routes.falix-theme.bak"
+    if [[ -f "$route_file" && ! -f "$route_file.falix-theme.bak" ]]; then cp -a "$route_file" "$route_file.falix-theme.bak"; fi
+    if [[ -f "$controller_file" && ! -f "$controller_file.falix-theme.bak" ]]; then cp -a "$controller_file" "$controller_file.falix-theme.bak"; fi
     if [[ -f "$css" && ! -f "$css.falix-theme.bak" ]]; then
         cp -a "$css" "$css.falix-theme.bak"
     fi
@@ -147,13 +151,13 @@ install_theme() {
 
     tmp_route="$(mktemp)"
     download_file "$REPO_RAW/routes/falix-modrinth.php" "$tmp_route"
-    install -m 0644 "$tmp_route" "$PANEL_DIR/routes/falix-modrinth.php"
+    install -m 0644 "$tmp_route" "$route_file"
     rm -f "$tmp_route"
 
     mkdir -p "$controller_dir"
     tmp_controller="$(mktemp)"
     download_file "$REPO_RAW/app/Http/Controllers/Api/FalixModrinthController.php" "$tmp_controller"
-    install -m 0644 "$tmp_controller" "$controller_dir/FalixModrinthController.php"
+    install -m 0644 "$tmp_controller" "$controller_file"
     rm -f "$tmp_controller"
 
     python3 - "$api_routes" <<'PY'
@@ -269,8 +273,16 @@ PY
     if [[ -f "$api_routes.falix-theme.bak" ]]; then
         cp -a "$api_routes.falix-theme.bak" "$api_routes"
     fi
-    rm -f "$PANEL_DIR/routes/falix-modrinth.php"
-    rm -f "$PANEL_DIR/app/Http/Controllers/Api/FalixModrinthController.php"
+    if [[ -f "$PANEL_DIR/routes/falix-modrinth.php.falix-theme.bak" ]]; then
+        cp -a "$PANEL_DIR/routes/falix-modrinth.php.falix-theme.bak" "$PANEL_DIR/routes/falix-modrinth.php"
+    else
+        rm -f "$PANEL_DIR/routes/falix-modrinth.php"
+    fi
+    if [[ -f "$PANEL_DIR/app/Http/Controllers/Api/FalixModrinthController.php.falix-theme.bak" ]]; then
+        cp -a "$PANEL_DIR/app/Http/Controllers/Api/FalixModrinthController.php.falix-theme.bak" "$PANEL_DIR/app/Http/Controllers/Api/FalixModrinthController.php"
+    else
+        rm -f "$PANEL_DIR/app/Http/Controllers/Api/FalixModrinthController.php"
+    fi
 
     cd "$PANEL_DIR"
     php artisan view:clear
