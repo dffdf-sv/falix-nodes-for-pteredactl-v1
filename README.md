@@ -29,6 +29,12 @@ The theme is applied to both the Pterodactyl v1 client UI and AdminLTE admin are
 
 Original client/admin templates are backed up once. If you change APP_NAME, its previous value is backed up separately. Menu item **4** restores these saved values without reverting unrelated .env settings.
 
+## Modrinth mod manager
+
+The client panel includes a Modrinth Mods launcher on individual server pages. It searches Minecraft Java mods, filters versions by loader (Fabric, Forge, NeoForge or Quilt) and Minecraft version, and installs the selected JAR into the server's `/mods` folder using the signed upload URL from Pterodactyl's existing Client API. It uses the signed-in user's existing server permissions and does not store API keys.
+
+The server must use a compatible Minecraft Java loader. Check each mod's requirements and dependencies on Modrinth. The manager does not restart servers automatically; restart after installing or updating mods. Back up the server before making changes. Review third-party mod files before installation.
+
 ## Egg catalogue import
 
 Menu item **5** downloads and imports these official repositories:

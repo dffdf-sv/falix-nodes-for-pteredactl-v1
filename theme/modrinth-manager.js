@@ -1,0 +1,76 @@
+(() => {
+'use strict';
+if (window.__falixModrinthManager) return;
+window.__falixModrinthManager = true;
+const API='https://api.modrinth.com/v2', MAX=100*1024*1024;
+const getServer=()=>{const m=location.pathname.match(/\/server\/([a-z0-9]+)(?:\/|$)/i);return m?m[1]:null;};
+const css = ':host{all:initial;color-scheme:dark;font-family:Inter,system-ui,sans-serif}*{box-sizing:border-box}.launcher{position:fixed;right:22px;bottom:22px;z-index:99990;border:0;border-radius:999px;padding:13px 19px;color:white;background:linear-gradient(135deg,#3987f6,#2563eb);font:700 14px inherit;box-shadow:0 10px 32px #0008;cursor:pointer}.shade{position:fixed;inset:0;z-index:99991;display:none;align-items:center;justify-content:center;padding:22px;background:#020617bb;backdrop-filter:blur(7px)}.shade.open{display:flex}.panel{width:min(940px,100%);max-height:92vh;overflow:auto;border:1px solid #29384d;border-radius:18px;background:#0c1524;color:#e8eef8;box-shadow:0 24px 80px #000a}.head{position:sticky;top:0;z-index:2;display:flex;align-items:center;justify-content:space-between;padding:20px 24px;background:#0c1524ee;border-bottom:1px solid #26354a}.brand{display:flex;align-items:center;gap:12px;font-size:19px;font-weight:800}.logo{display:grid;place-items:center;width:36px;height:36px;border-radius:11px;background:#1b3d68;color:#8fc4ff;font-weight:900}.close{border:0;color:#aebdd0;background:transparent;font-size:25px;cursor:pointer}.body{padding:22px 24px 26px}.intro{margin:0 0 18px;color:#9fb0c6;font-size:13px;line-height:1.55}.filters{display:grid;grid-template-columns:minmax(180px,1fr) 170px 170px auto;gap:10px}input,select{width:100%;min-width:0;padding:11px 12px;color:#e8eef8;background:#101e31;border:1px solid #30435d;border-radius:9px;font:inherit;outline:none}input:focus,select:focus{border-color:#3987f6;box-shadow:0 0 0 3px #3987f633}button.action{border:0;border-radius:9px;padding:10px 15px;color:white;background:#347ff0;font:700 13px inherit;cursor:pointer}button.action:disabled{opacity:.5;cursor:wait}.results{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:18px}.project{display:flex;gap:13px;min-width:0;padding:14px;border:1px solid #26384f;border-radius:12px;background:#111e30}.icon{width:54px;height:54px;flex:0 0 54px;border-radius:10px;object-fit:cover;background:#1c2a3e}.info{min-width:0;flex:1}.name{color:#f3f7ff;font-size:14px;font-weight:750}.meta{margin-top:4px;color:#91a4bc;font-size:11px}.desc{margin:7px 0 10px;color:#b5c3d5;font-size:12px;line-height:1.45}.project .action{padding:7px 11px}.toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:20px 0 10px}.section{font-size:14px;font-weight:750}.muted{color:#91a4bc;font-size:12px}.versions{display:grid;grid-template-columns:1fr auto;gap:10px;margin-top:14px;padding:14px;border:1px solid #2b405b;border-radius:12px;background:#101d2e}.versions select{grid-column:1/-1}.status{margin-top:14px;padding:11px 13px;border:1px solid #29415e;border-radius:9px;color:#c7d7ea;background:#10233a;font-size:12px;line-height:1.5;white-space:pre-wrap}.status.error{border-color:#713b48;color:#ffc5cc;background:#321923}.status.good{border-color:#24634e;color:#b4f2d5;background:#102d25}.empty{grid-column:1/-1;padding:28px;text-align:center;color:#91a4bc;border:1px dashed #30435d;border-radius:12px;font-size:13px}.disclaimer{margin-top:18px;color:#71849d;font-size:11px;line-height:1.5}@media(max-width:700px){.filters{grid-template-columns:1fr 1fr}.filters input:first-child{grid-column:1/-1}.results{grid-template-columns:1fr}.body{padding:16px}.head{padding:16px}.shade{padding:8px}}';
+const host=document.createElement('div');host.id='falix-modrinth-manager';const root=host.attachShadow({mode:'open'});
+root.innerHTML='<style>'+css+'</style><button class="launcher" type="button">⬡ Modrinth Mods</button><div class="shade" role="dialog" aria-modal="true" aria-label="Modrinth mod manager"><section class="panel"><header class="head"><div class="brand"><span class="logo">M</span><span>Modrinth Mod Manager</span></div><button class="close" aria-label="Close">×</button></header><div class="body"><p class="intro">Find Minecraft Java mods and install the selected JAR directly into this server’s <b>/mods</b> folder. Choose the exact Minecraft version and loader first.</p><div class="filters"><input id="query" type="search" placeholder="Search mods, e.g. Sodium" maxlength="100"><select id="loader"><option value="fabric">Fabric</option><option value="forge">Forge</option><option value="neoforge">NeoForge</option><option value="quilt">Quilt</option></select><input id="game" type="text" placeholder="Minecraft version" value="1.21.1" maxlength="20"><button class="action" id="search">Search</button></div><div class="toolbar"><span class="section">Modrinth projects</span><span class="muted" id="count"></span></div><div class="results" id="results"><div class="empty">Search for a mod to get started.</div></div><div id="version-area"></div><div id="status" aria-live="polite"></div><p class="disclaimer">Only install mods from authors you trust. This uses the official Modrinth API and your existing Panel permissions. It does not restart the server. Back up important server data first.</p></div></section></div>';
+const $=s=>root.querySelector(s), esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function message(t,type){$('#status').innerHTML=t?'<div class="status '+(type||'')+'">'+esc(t)+'</div>':'';}
+function panelRequest(path,opts){opts=opts||{};const csrf=decodeURIComponent(document.cookie.split('; ').find(x=>x.startsWith('XSRF-TOKEN='))?.split('=').slice(1).join('=')||'');return fetch(path,{credentials:'same-origin',...opts,headers:{Accept:'application/json','X-Requested-With':'XMLHttpRequest','X-XSRF-TOKEN':csrf,...(opts.headers||{})}}).then(async r=>{if(!r.ok){let d='';try{let j=await r.json();d=j.errors?.[0]?.detail||j.message||'';}catch(e){}throw new Error(d||'Panel request failed ('+r.status+'). Check your server permissions and sign-in.');}return r.status===204?null:r.json();});}
+function open(){ $('.shade').classList.add('open');}function close(){$('.shade').classList.remove('open');}
+async function searchMods(){
+ const query=$('#query').value.trim(),game=$('#game').value.trim();
+ if(!game||!/^[0-9A-Za-z._-]{1,20}$/.test(game)){message('Enter a valid Minecraft version, for example 1.21.1.','error');return;}
+ $('#search').disabled=true;$('#count').textContent='Searching…';$('#results').innerHTML='<div class="empty">Searching Modrinth…</div>';$('#version-area').innerHTML='';message('');
+ try{
+  const p=new URLSearchParams({query,limit:'20',facets:JSON.stringify([['project_type:mod']]),index:'relevance'});
+  const r=await fetch(API+'/search?'+p);if(!r.ok)throw new Error('Modrinth search is temporarily unavailable.');
+  const data=await r.json(),projects=(data.hits||[]).filter(x=>x.server_side!=='unsupported');
+  $('#count').textContent=projects.length+' results';
+  if(!projects.length){$('#results').innerHTML='<div class="empty">No server-compatible mods found. Try another search or check your version and loader.</div>';return;}
+  $('#results').innerHTML=projects.map((x,i)=>'<article class="project"><img class="icon" src="'+esc(x.icon_url||'')+'" alt="" loading="lazy"><div class="info"><div class="name">'+esc(x.title)+'</div><div class="meta">by '+esc(x.author||'Unknown')+' · '+Number(x.downloads||0).toLocaleString()+' downloads</div><p class="desc">'+esc(x.description||'No description available.')+'</p><button class="action choose" data-index="'+i+'">View versions</button></div></article>').join('');
+  $('#results').querySelectorAll('.choose').forEach(b=>b.addEventListener('click',()=>loadVersions(projects[Number(b.dataset.index)],$('#loader').value,game)));
+ }catch(e){$('#results').innerHTML='<div class="empty">Could not load mods.</div>';message(e.message,'error');}finally{$('#search').disabled=false;}
+}
+let versions=[];
+async function loadVersions(project,loader,game){
+ $('#version-area').innerHTML='<div class="status">Loading compatible versions…</div>';message('');
+ try{
+  const p=new URLSearchParams({loaders:JSON.stringify([loader]),game_versions:JSON.stringify([game])});
+  const r=await fetch(API+'/project/'+encodeURIComponent(project.project_id)+'/version?'+p);if(!r.ok)throw new Error('Could not load versions for this mod.');
+  versions=(await r.json()).filter(v=>Array.isArray(v.files)&&v.files.some(f=>f.primary||f.filename?.toLowerCase().endsWith('.jar')));
+  if(!versions.length)throw new Error('No matching versions were found for this loader and Minecraft version.');
+  $('#version-area').innerHTML='<div class="versions"><div><div class="section">'+esc(project.title)+'</div><div class="muted">Choose a compatible release</div></div><button class="action" id="install">Install selected</button><select id="version">'+versions.map((v,i)=>'<option value="'+i+'">'+esc(v.version_number)+' · '+esc(v.name||v.version_type||'Release')+'</option>').join('')+'</select></div>';
+  $('#install').addEventListener('click',installSelected);
+ }catch(e){$('#version-area').innerHTML='';message(e.message,'error');}
+}
+async function ensureMods(id){
+ const root=await panelRequest('/api/client/servers/'+encodeURIComponent(id)+'/files/list?directory=%2F');
+ const hasMods=(root.data||[]).some(x=>x.attributes?.name==='mods'&&!x.attributes?.is_file);
+ if(!hasMods) await panelRequest('/api/client/servers/'+encodeURIComponent(id)+'/files/create-folder',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({root:'/',name:'mods'})});
+}
+async function installSelected(){
+ const id=getServer(),v=versions[Number($('#version').value)];if(!id){message('Open a server page before installing a mod.','error');return;}if(!v)return;
+ const file=v.files.find(f=>f.primary)||v.files.find(f=>f.filename?.toLowerCase().endsWith('.jar'));
+ if(!file||!file.filename?.toLowerCase().endsWith('.jar')){message('This release does not contain a JAR file.','error');return;}
+ if(!/^https:\/\/cdn\.modrinth\.com\//i.test(file.url)){message('Modrinth returned an unexpected download address. Installation stopped.','error');return;}
+ if(file.size&&file.size>MAX){message('This mod is larger than the 100 MB safety limit.','error');return;}
+ const button=$('#install');button.disabled=true;button.textContent='Installing…';message('Checking server access and preparing /mods…');
+ try{
+  await ensureMods(id);
+  const list=await panelRequest('/api/client/servers/'+encodeURIComponent(id)+'/files/list?directory=%2Fmods');
+  if((list.data||[]).some(x=>x.attributes?.name===file.filename))throw new Error('A file named '+file.filename+' already exists in /mods. Remove or rename it before installing this version.');
+  message('Downloading the selected mod from Modrinth…');
+  const download=await fetch(file.url);if(!download.ok)throw new Error('Modrinth could not provide this file. Try another release.');
+  const blob=await download.blob();if(blob.size>MAX)throw new Error('This mod is larger than the 100 MB safety limit.');
+  const jar=new File([blob],file.filename,{type:'application/java-archive'});
+  const upload=await panelRequest('/api/client/servers/'+encodeURIComponent(id)+'/files/upload?directory=%2Fmods');
+  const url=upload?.attributes?.url;if(!url||!/^https:\/\//i.test(url))throw new Error('The Panel did not return a valid upload address.');
+  const form=new FormData();form.append('files',jar,jar.name);
+  const sent=await fetch(url,{method:'POST',body:form});if(!sent.ok)throw new Error('Server upload failed ('+sent.status+'). Check node connectivity and try again.');
+  message(file.filename+' was installed in /mods. Restart the server when ready to load it.','good');button.textContent='Installed';
+ }catch(e){message(e.message||'Installation failed. Check your server permissions and try again.','error');button.disabled=false;button.textContent='Try again';}
+}
+function init(){
+ document.body.appendChild(host);$('.launcher').hidden=!getServer();
+ $('.launcher').addEventListener('click',open);$('.close').addEventListener('click',close);
+ $('.shade').addEventListener('click',e=>{if(e.target===$('.shade'))close();});
+ document.addEventListener('keydown',e=>{if(e.key==='Escape')close();});
+ $('#search').addEventListener('click',searchMods);$('#query').addEventListener('keydown',e=>{if(e.key==='Enter')searchMods();});
+ let path=location.pathname;new MutationObserver(()=>{if(location.pathname!==path){path=location.pathname;$('.launcher').hidden=!getServer();close();}}).observe(document.documentElement,{childList:true,subtree:true});
+}
+if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init,{once:true});else init();
+})();
