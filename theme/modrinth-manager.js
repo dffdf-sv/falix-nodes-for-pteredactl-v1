@@ -38,8 +38,9 @@ async function loadVersions(project,loader,game){
  }catch(e){$('#version-area').innerHTML='';message(e.message,'error');}
 }
 async function ensureMods(id){
- try{await panelRequest('/api/client/servers/'+encodeURIComponent(id)+'/files/list?directory=%2Fmods');}
- catch(e){if(!/404|not found/i.test(e.message))throw e;await panelRequest('/api/client/servers/'+encodeURIComponent(id)+'/files/create-folder',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({root:'/',name:'mods'})});}
+ const root=await panelRequest('/api/client/servers/'+encodeURIComponent(id)+'/files/list?directory=%2F');
+ const hasMods=(root.data||[]).some(x=>x.attributes?.name==='mods'&&!x.attributes?.is_file);
+ if(!hasMods) await panelRequest('/api/client/servers/'+encodeURIComponent(id)+'/files/create-folder',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({root:'/',name:'mods'})});
 }
 async function installSelected(){
  const id=getServer(),v=versions[Number($('#version').value)];if(!id){message('Open a server page before installing a mod.','error');return;}if(!v)return;
@@ -56,7 +57,7 @@ async function installSelected(){
   const download=await fetch(file.url);if(!download.ok)throw new Error('Modrinth could not provide this file. Try another release.');
   const blob=await download.blob();if(blob.size>MAX)throw new Error('This mod is larger than the 100 MB safety limit.');
   const jar=new File([blob],file.filename,{type:'application/java-archive'});
-  const upload=await panelRequest('/api/client/servers/'+encodeURIComponent(id)+'/files/upload?directory=%2Fmods');
+  const upload=await panelRequest('/api/client/servers/'+encodeURIComponent(id)+'/files/upload');
   const url=upload?.attributes?.url;if(!url||!/^https:\/\//i.test(url))throw new Error('The Panel did not return a valid upload address.');
   const form=new FormData();form.append('files',jar,jar.name);
   const sent=await fetch(url,{method:'POST',body:form});if(!sent.ok)throw new Error('Server upload failed ('+sent.status+'). Check node connectivity and try again.');
