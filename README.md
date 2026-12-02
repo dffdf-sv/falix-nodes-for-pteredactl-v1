@@ -31,7 +31,7 @@ Original client/admin templates are backed up once. If you change APP_NAME, its 
 
 ## Modrinth mod manager
 
-The client panel includes a Modrinth Mods launcher on individual server pages. It searches Minecraft Java mods, filters versions by loader (Fabric, Forge, NeoForge or Quilt) and Minecraft version, and installs the selected JAR into the server's `/mods` folder using the signed upload URL from Pterodactyl's existing Client API. It uses the signed-in user's existing server permissions and does not store API keys.
+The client panel includes a dedicated **Modrinth** page linked in the top navigation. It searches Minecraft Java mods, lets you choose one of your accessible servers, filters versions by loader (Fabric, Forge, NeoForge or Quilt) and Minecraft version, and installs the selected JAR into that server's `/mods` folder using the signed upload URL from Pterodactyl's existing Client API. Public Modrinth metadata is fetched through a rate-limited, cached Panel-side proxy with a project-specific User-Agent; no Modrinth token or Panel API key is stored in the browser.
 
 The server must use a compatible Minecraft Java loader. Check each mod's requirements and dependencies on Modrinth. The manager does not restart servers automatically; restart after installing or updating mods. Back up the server before making changes. Review third-party mod files before installation.
 
