@@ -10,7 +10,11 @@ root.innerHTML='<style>'+css+'</style><button class="launcher" type="button">⬡
 const $=s=>root.querySelector(s), esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function message(t,type){$('#status').innerHTML=t?'<div class="status '+(type||'')+'">'+esc(t)+'</div>':'';}
 function panelRequest(path,opts){opts=opts||{};const csrf=decodeURIComponent(document.cookie.split('; ').find(x=>x.startsWith('XSRF-TOKEN='))?.split('=').slice(1).join('=')||'');return fetch(path,{credentials:'same-origin',...opts,headers:{Accept:'application/json','X-Requested-With':'XMLHttpRequest','X-XSRF-TOKEN':csrf,...(opts.headers||{})}}).then(async r=>{if(!r.ok){let d='';try{let j=await r.json();d=j.errors?.[0]?.detail||j.message||'';}catch(e){}throw new Error(d||'Panel request failed ('+r.status+'). Check your server permissions and sign-in.');}return r.status===204?null:r.json();});}
-function open(){ $('.shade').classList.add('open');loadServers();}function close(){$('.shade').classList.remove('open');}
+function open(){ $('.shade').classList.add('open');loadServers();}function close(){
+ $('.shade').classList.remove('open');
+ const url=new URL(location.href);
+ if(url.searchParams.has('modrinth')){url.searchParams.delete('modrinth');history.replaceState(history.state,'',url.pathname+url.search+url.hash);}
+}
 async function searchMods(){
  const query=$('#query').value.trim(),game=$('#game').value.trim();
  if(!game||!/^[0-9A-Za-z._-]{1,20}$/.test(game)){message('Enter a valid Minecraft version, for example 1.21.1.','error');return;}
@@ -90,14 +94,15 @@ function addTopNavLink(){
 function init(){
  document.body.appendChild(host);$('.launcher').hidden=true;
  addTopNavLink();
- $('.close').addEventListener('click',()=>{close();if(new URLSearchParams(location.search).get('modrinth')==='1')history.back();});
+ $('.close').addEventListener('click',close);
  $('.shade').addEventListener('click',e=>{if(e.target===$('.shade'))close();});
  document.addEventListener('keydown',e=>{if(e.key==='Escape')close();});
  $('#search').addEventListener('click',searchMods);$('#query').addEventListener('keydown',e=>{if(e.key==='Enter')searchMods();});
- let path=location.pathname;
- new MutationObserver(()=>{addTopNavLink();if(location.pathname!==path){path=location.pathname;if(path==='/modrinth')open();else close();}}).observe(document.documentElement,{childList:true,subtree:true});
- window.addEventListener('popstate',()=>{if(location.pathname==='/modrinth')open();else close();});
- if(location.pathname==='/modrinth')open();
+ let path=location.pathname+location.search;
+ const routeOpen=()=>new URLSearchParams(location.search).get('modrinth')==='1';
+ new MutationObserver(()=>{addTopNavLink();const next=location.pathname+location.search;if(next!==path){path=next;if(routeOpen())open();else close();}}).observe(document.documentElement,{childList:true,subtree:true});
+ window.addEventListener('popstate',()=>{if(routeOpen())open();else close();});
+ if(routeOpen())open();
 }
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init,{once:true});else init();
 })();
