@@ -48,7 +48,7 @@ async function ensureMods(id){
 }
 async function installSelected(){
  const id=$('#server').value||getServer(),v=versions[Number($('#version').value)];if(!id){message('Open a server page before installing a mod.','error');return;}if(!v)return;
- const file=v.files.find(f=>f.primary)||v.files.find(f=>f.filename?.toLowerCase().endsWith('.jar'));
+ const file=v.files.find(f=>f.primary&&f.filename?.toLowerCase().endsWith('.jar'))||v.files.find(f=>f.filename?.toLowerCase().endsWith('.jar'));
  if(!file||!file.filename?.toLowerCase().endsWith('.jar')){message('This release does not contain a JAR file.','error');return;}
  if(!/^https:\/\/cdn\.modrinth\.com\//i.test(file.url)){message('Modrinth returned an unexpected download address. Installation stopped.','error');return;}
  if(file.size&&file.size>MAX){message('This mod is larger than the 100 MB safety limit.','error');return;}
@@ -58,7 +58,7 @@ async function installSelected(){
   const list=await panelRequest('/api/client/servers/'+encodeURIComponent(id)+'/files/list?directory=%2Fmods');
   if((list.data||[]).some(x=>x.attributes?.name===file.filename))throw new Error('A file named '+file.filename+' already exists in /mods. Remove or rename it before installing this version.');
   message('Downloading the selected mod from Modrinth…');
-  const download=await fetch(file.url);if(!download.ok)throw new Error('Modrinth could not provide this file. Try another release.');
+  const download=await fetch(file.url,{mode:'cors',credentials:'omit'});if(!download.ok)throw new Error('Modrinth could not provide this file. Try another release.');
   const blob=await download.blob();if(blob.size>MAX)throw new Error('This mod is larger than the 100 MB safety limit.');
   const jar=new File([blob],file.filename,{type:'application/java-archive'});
   const upload=await panelRequest('/api/client/servers/'+encodeURIComponent(id)+'/files/upload?directory=%2Fmods');
@@ -86,7 +86,7 @@ function addTopNavLink(){
  const nav=document.querySelector('#app nav, #app header nav, #app [role="navigation"]');
  if(!nav||nav.querySelector('[data-falix-modrinth-link]'))return;
  const link=document.createElement('a');
- link.href='/modrinth';link.dataset.falixModrinthLink='1';link.textContent='Modrinth';
+ link.href='/?modrinth=1';link.dataset.falixModrinthLink='1';link.textContent='Modrinth';
  link.style.cssText='display:inline-flex;align-items:center;padding:10px 14px;margin:0 4px;border-radius:9px;color:inherit;font-weight:600;text-decoration:none;cursor:pointer';
  link.addEventListener('click',e=>{e.preventDefault();const url=new URL(location.href);url.searchParams.set('modrinth','1');history.pushState({falixModrinth:true},'',url.pathname+url.search+url.hash);open();});
  nav.appendChild(link);
