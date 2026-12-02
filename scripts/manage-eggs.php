@@ -23,8 +23,9 @@ if (PHP_SAPI !== 'cli' || $argc < 4) {
 
 $mode = $argv[1];
 $panel = realpath($argv[2]);
-$eggsRoot = realpath($argv[3]);
-if (!in_array($mode, ['import', 'restore'], true) || !$panel || !$eggsRoot ||
+$eggsRoot = realpath($argv[3]) ?: $argv[3];
+if (!in_array($mode, ['import', 'restore'], true) || !$panel ||
+    ($mode === 'import' && !is_dir($eggsRoot)) ||
     !is_file($panel . '/artisan') || !is_file($panel . '/vendor/autoload.php')) {
     fwrite(STDERR, "Invalid mode, panel directory, or missing Panel Composer dependencies.\n");
     exit(2);
