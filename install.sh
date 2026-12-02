@@ -7,7 +7,7 @@ REPO_RAW="https://raw.githubusercontent.com/dffdf-sv/falix-nodes-for-pteredactl-
 UPSTREAM_INSTALLER="https://pterodactyl-installer.se"
 DEFAULT_PANEL_DIR="/var/www/pterodactyl"
 THEME_ID="falix-inspired"
-THEME_VERSION="1.0.0"
+THEME_VERSION="1.0.1"
 RED='\033[31m'; GREEN='\033[32m'; BLUE='\033[36m'; RESET='\033[0m'
 
 info() { printf '%b\n' "$BLUE$*$RESET"; }
@@ -113,8 +113,11 @@ replacement = "        " + marker + "\n        " + link
 for filename in sys.argv[1:3]:
     path = pathlib.Path(filename)
     content = path.read_text()
+    legacy_link = r'<link rel="stylesheet" href="/themes/falix-inspired\.css[^"]*">'
     if re.search(pattern, content):
         content = re.sub(pattern, lambda _: replacement, content, count=1)
+    elif re.search(legacy_link, content):
+        content = re.sub(legacy_link, lambda _: marker + "\n        " + link, content, count=1)
     else:
         if "</head>" not in content:
             raise SystemExit("Cannot safely install theme link into " + filename + ": no closing head tag")
