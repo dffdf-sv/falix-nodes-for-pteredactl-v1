@@ -7,7 +7,7 @@ REPO_RAW="https://raw.githubusercontent.com/dffdf-sv/falix-nodes-for-pteredactl-
 UPSTREAM_INSTALLER="https://pterodactyl-installer.se"
 DEFAULT_PANEL_DIR="/var/www/pterodactyl"
 THEME_ID="falix-inspired"
-THEME_VERSION="1.1.0"
+THEME_VERSION="1.1.1"
 
 RED='\033[31m'
 GREEN='\033[32m'
@@ -107,12 +107,13 @@ PY
 }
 
 install_theme() {
-    local wrapper admin assets css tmp_css tmp_js link_url script_url
+    local wrapper admin assets css tmp_css tmp_js tmp_route link_url script_url api_routes
 
     [[ -f "$PANEL_DIR/artisan" ]] || fail "No Laravel artisan file found in $PANEL_DIR."
     [[ -f "$PANEL_DIR/.env" ]] || fail "No .env file found in $PANEL_DIR."
     [[ -f "$PANEL_DIR/resources/views/templates/wrapper.blade.php" ]] || fail "This is not a supported Pterodactyl v1 client layout."
     [[ -f "$PANEL_DIR/resources/views/layouts/admin.blade.php" ]] || fail "The Pterodactyl v1 admin layout was not found."
+    [[ -f "$api_routes" ]] || fail "The Pterodactyl API routes file was not found."
     command -v php >/dev/null 2>&1 || fail "PHP CLI is missing. Install the PHP version required by your panel first."
 
     wrapper="$PANEL_DIR/resources/views/templates/wrapper.blade.php"
@@ -121,12 +122,14 @@ install_theme() {
     css="$assets/$THEME_ID.css"
     link_url="/themes/$THEME_ID.css?v=$THEME_VERSION"
     script_url="/themes/modrinth-manager.js?v=$THEME_VERSION"
+    api_routes="$PANEL_DIR/routes/api.php"
 
     mkdir -p "$assets"
 
     # Preserve the original files once; repeated theme updates won't overwrite backups.
     [[ -f "$wrapper.falix-theme.bak" ]] || cp -a "$wrapper" "$wrapper.falix-theme.bak"
     [[ -f "$admin.falix-theme.bak" ]] || cp -a "$admin" "$admin.falix-theme.bak"
+    [[ -f "$api_routes.falix-theme.bak" ]] || cp -a "$api_routes" "$api_routes.falix-theme.bak"
     if [[ -f "$css" && ! -f "$css.falix-theme.bak" ]]; then
         cp -a "$css" "$css.falix-theme.bak"
     fi
@@ -140,6 +143,21 @@ install_theme() {
     download_file "$REPO_RAW/theme/modrinth-manager.js" "$tmp_js"
     install -m 0644 "$tmp_js" "$assets/modrinth-manager.js"
     rm -f "$tmp_js"
+
+    tmp_route="$(mktemp)"
+    download_file "$REPO_RAW/routes/falix-modrinth.php" "$tmp_route"
+    install -m 0644 "$tmp_route" "$PANEL_DIR/routes/falix-modrinth.php"
+    rm -f "$tmp_route"
+
+    python3 - "$api_routes" <<'PY'
+import pathlib, sys
+path = pathlib.Path(sys.argv[1])
+content = path.read_text()
+require = "require_once __DIR__ . '/falix-modrinth.php';"
+if require not in content:
+    content = content.rstrip() + "\\n\\n// Falix Modrinth metadata proxy\\n" + require + "\\n"
+path.write_text(content)
+PY
 
     python3 - "$wrapper" "$script_url" <<'PY'
 import pathlib, re, sys
@@ -198,17 +216,19 @@ PY
     php artisan view:clear
     php artisan config:clear
     php artisan cache:clear || true
+    php artisan route:clear || true
 
     success "Falix-inspired theme installed in the client and admin panel."
     info "Original templates are saved as *.falix-theme.bak."
 }
 
 restore_theme() {
-    local wrapper admin assets css backup_app_name
+    local wrapper admin assets css backup_app_name api_routes
     wrapper="$PANEL_DIR/resources/views/templates/wrapper.blade.php"
     admin="$PANEL_DIR/resources/views/layouts/admin.blade.php"
     assets="$PANEL_DIR/public/themes"
     css="$assets/$THEME_ID.css"
+    api_routes="$PANEL_DIR/routes/api.php"
     backup_app_name="$PANEL_DIR/.env.falix-theme-app-name.bak"
 
     if [[ ! -f "$wrapper.falix-theme.bak" && ! -f "$admin.falix-theme.bak" ]]; then
@@ -239,10 +259,15 @@ PY
         rm -f "$css"
     fi
     rm -f "$assets/modrinth-manager.js"
+    if [[ -f "$api_routes.falix-theme.bak" ]]; then
+        cp -a "$api_routes.falix-theme.bak" "$api_routes"
+    fi
+    rm -f "$PANEL_DIR/routes/falix-modrinth.php"
 
     cd "$PANEL_DIR"
     php artisan view:clear
     php artisan config:clear
+    php artisan route:clear || true
     success "Original panel templates and saved panel name have been restored."
 }
 
