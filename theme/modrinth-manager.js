@@ -57,7 +57,7 @@ async function installSelected(){
   const download=await fetch(file.url);if(!download.ok)throw new Error('Modrinth could not provide this file. Try another release.');
   const blob=await download.blob();if(blob.size>MAX)throw new Error('This mod is larger than the 100 MB safety limit.');
   const jar=new File([blob],file.filename,{type:'application/java-archive'});
-  const upload=await panelRequest('/api/client/servers/'+encodeURIComponent(id)+'/files/upload');
+  const upload=await panelRequest('/api/client/servers/'+encodeURIComponent(id)+'/files/upload?directory=%2Fmods');
   const url=upload?.attributes?.url;if(!url||!/^https:\/\//i.test(url))throw new Error('The Panel did not return a valid upload address.');
   const form=new FormData();form.append('files',jar,jar.name);
   const sent=await fetch(url,{method:'POST',body:form});if(!sent.ok)throw new Error('Server upload failed ('+sent.status+'). Check node connectivity and try again.');
