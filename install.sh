@@ -107,13 +107,12 @@ PY
 }
 
 install_theme() {
-    local wrapper admin assets css tmp_css tmp_js tmp_route link_url script_url api_routes
+    local wrapper admin assets css tmp_css tmp_js tmp_route tmp_controller link_url script_url api_routes controller_dir
 
     [[ -f "$PANEL_DIR/artisan" ]] || fail "No Laravel artisan file found in $PANEL_DIR."
     [[ -f "$PANEL_DIR/.env" ]] || fail "No .env file found in $PANEL_DIR."
     [[ -f "$PANEL_DIR/resources/views/templates/wrapper.blade.php" ]] || fail "This is not a supported Pterodactyl v1 client layout."
     [[ -f "$PANEL_DIR/resources/views/layouts/admin.blade.php" ]] || fail "The Pterodactyl v1 admin layout was not found."
-    [[ -f "$api_routes" ]] || fail "The Pterodactyl API routes file was not found."
     command -v php >/dev/null 2>&1 || fail "PHP CLI is missing. Install the PHP version required by your panel first."
 
     wrapper="$PANEL_DIR/resources/views/templates/wrapper.blade.php"
@@ -124,6 +123,7 @@ install_theme() {
     script_url="/themes/modrinth-manager.js?v=$THEME_VERSION"
     api_routes="$PANEL_DIR/routes/api.php"
     controller_dir="$PANEL_DIR/app/Http/Controllers/Api"
+    [[ -f "$api_routes" ]] || fail "The Pterodactyl API routes file was not found."
 
     mkdir -p "$assets"
 
