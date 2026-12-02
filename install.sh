@@ -7,7 +7,7 @@ REPO_RAW="https://raw.githubusercontent.com/dffdf-sv/falix-nodes-for-pteredactl-
 UPSTREAM_INSTALLER="https://pterodactyl-installer.se"
 DEFAULT_PANEL_DIR="/var/www/pterodactyl"
 THEME_ID="falix-inspired"
-THEME_VERSION="1.0.3"
+THEME_VERSION="1.1.0"
 
 RED='\033[31m'
 GREEN='\033[32m'
@@ -107,7 +107,7 @@ PY
 }
 
 install_theme() {
-    local wrapper admin assets css tmp_css link_url
+    local wrapper admin assets css tmp_css tmp_js link_url
 
     [[ -f "$PANEL_DIR/artisan" ]] || fail "No Laravel artisan file found in $PANEL_DIR."
     [[ -f "$PANEL_DIR/.env" ]] || fail "No .env file found in $PANEL_DIR."
@@ -120,6 +120,7 @@ install_theme() {
     assets="$PANEL_DIR/public/themes"
     css="$assets/$THEME_ID.css"
     link_url="/themes/$THEME_ID.css?v=$THEME_VERSION"
+    script_url="/themes/modrinth-manager.js?v=$THEME_VERSION"
 
     mkdir -p "$assets"
 
@@ -134,6 +135,30 @@ install_theme() {
     download_file "$REPO_RAW/theme/$THEME_ID.css" "$tmp_css"
     install -m 0644 "$tmp_css" "$css"
     rm -f "$tmp_css"
+
+    tmp_js="$(mktemp)"
+    download_file "$REPO_RAW/theme/modrinth-manager.js" "$tmp_js"
+    install -m 0644 "$tmp_js" "$assets/modrinth-manager.js"
+    rm -f "$tmp_js"
+
+    python3 - "$wrapper" "$script_url" <<'PY'
+import pathlib, re, sys
+path = pathlib.Path(sys.argv[1])
+content = path.read_text()
+marker = "<!-- Falix Modrinth mod manager -->"
+script = '<script defer src="' + sys.argv[2] + '"></script>'
+pattern = re.compile(r'(?m)^[ \\t]*<!-- Falix Modrinth mod manager -->[ \\t]*\\n[ \\t]*<script defer src="/themes/modrinth-manager\\.js[^"]*"></script>')
+old = re.compile(r'<script defer src="/themes/modrinth-manager\\.js[^"]*"></script>')
+if pattern.search(content):
+    content = pattern.sub(lambda _: "        " + marker + "\\n        " + script, content, count=1)
+elif old.search(content):
+    content = old.sub(lambda _: marker + "\\n        " + script, content, count=1)
+else:
+    if "</head>" not in content:
+        raise SystemExit("Cannot safely install Modrinth manager script in " + str(path))
+    content = content.replace("</head>", "        " + marker + "\\n        " + script + "\\n    </head>", 1)
+path.write_text(content)
+PY
 
     python3 - "$wrapper" "$admin" "$link_url" <<'PY'
 import pathlib, re, sys
@@ -167,8 +192,8 @@ PY
         set_app_name "$brand"
     fi
 
-    chown root:root "$css"
-    chmod 0644 "$css"
+    chown root:root "$css" "$assets/modrinth-manager.js"
+    chmod 0644 "$css" "$assets/modrinth-manager.js"
     cd "$PANEL_DIR"
     php artisan view:clear
     php artisan config:clear
@@ -213,6 +238,7 @@ PY
     else
         rm -f "$css"
     fi
+    rm -f "$assets/modrinth-manager.js"
 
     cd "$PANEL_DIR"
     php artisan view:clear
