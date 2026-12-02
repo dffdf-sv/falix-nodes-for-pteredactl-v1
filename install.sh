@@ -107,7 +107,7 @@ PY
 }
 
 install_theme() {
-    local wrapper admin assets css tmp_css tmp_js link_url
+    local wrapper admin assets css tmp_css tmp_js link_url script_url
 
     [[ -f "$PANEL_DIR/artisan" ]] || fail "No Laravel artisan file found in $PANEL_DIR."
     [[ -f "$PANEL_DIR/.env" ]] || fail "No .env file found in $PANEL_DIR."
