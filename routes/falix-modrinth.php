@@ -1,9 +1,9 @@
 <?php
 
-use Illuminate\\Http\\Request;
-use Illuminate\\Support\\Facades\\Cache;
-use Illuminate\\Support\\Facades\\Http;
-use Illuminate\\Support\\Facades\\Route;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Route;
 
 /*
  * Read-only proxy for public Modrinth metadata.
@@ -31,14 +31,14 @@ Route::get('/falix/modrinth/search', function (Request $request) {
                 ]);
 
             if (!$response->successful()) {
-                throw new \\RuntimeException('Modrinth search returned HTTP ' . $response->status());
+                throw new \RuntimeException('Modrinth search returned HTTP ' . $response->status());
             }
 
             return $response->json();
         });
 
         return response()->json($data);
-    } catch (\\Throwable $exception) {
+    } catch (\Throwable $exception) {
         report($exception);
         return response()->json(['message' => 'Modrinth search is temporarily unavailable. Please try again shortly.'], 502);
     }
@@ -75,14 +75,14 @@ Route::get('/falix/modrinth/project/{project}/version', function (Request $reque
                 ]);
 
             if (!$response->successful()) {
-                throw new \\RuntimeException('Modrinth versions returned HTTP ' . $response->status());
+                throw new \RuntimeException('Modrinth versions returned HTTP ' . $response->status());
             }
 
             return $response->json();
         });
 
         return response()->json($data);
-    } catch (\\Throwable $exception) {
+    } catch (\Throwable $exception) {
         report($exception);
         return response()->json(['message' => 'Could not load compatible Modrinth versions. Please try again shortly.'], 502);
     }
