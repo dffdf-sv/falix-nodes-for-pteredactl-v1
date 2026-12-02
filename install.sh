@@ -7,7 +7,7 @@ REPO_RAW="https://raw.githubusercontent.com/dffdf-sv/falix-nodes-for-pteredactl-
 UPSTREAM_INSTALLER="https://pterodactyl-installer.se"
 DEFAULT_PANEL_DIR="/var/www/pterodactyl"
 THEME_ID="falix-inspired"
-THEME_VERSION="1.0.2"
+THEME_VERSION="1.0.3"
 
 RED='\033[31m'
 GREEN='\033[32m'
@@ -186,8 +186,11 @@ restore_theme() {
     css="$assets/$THEME_ID.css"
     backup_app_name="$PANEL_DIR/.env.falix-theme-app-name.bak"
 
-    [[ -f "$wrapper.falix-theme.bak" ]] || fail "No client theme backup was found."
-    [[ -f "$admin.falix-theme.bak" ]] || fail "No admin theme backup was found."
+    if [[ ! -f "$wrapper.falix-theme.bak" && ! -f "$admin.falix-theme.bak" ]]; then
+        info "No saved theme backups found; theme restore skipped."
+        return 0
+    fi
+    [[ -f "$wrapper.falix-theme.bak" && -f "$admin.falix-theme.bak" ]] || fail "Only one theme backup exists. Restore stopped to avoid a partial rollback."
 
     cp -a "$wrapper.falix-theme.bak" "$wrapper"
     cp -a "$admin.falix-theme.bak" "$admin"
@@ -258,8 +261,13 @@ run_upstream_installer() {
 
 download_egg_catalogues() {
     local base="/opt/falix-pterodactyl-eggs"
-    local repository
-    if ! confirm "Download the official Pterodactyl egg repositories into $base?"; then
+    local repository helper
+
+    choose_panel_dir
+    [[ -f "$PANEL_DIR/artisan" && -f "$PANEL_DIR/.env" ]] || fail "A valid Pterodactyl panel was not found at $PANEL_DIR."
+    [[ -f "$PANEL_DIR/vendor/autoload.php" ]] || fail "Panel Composer dependencies are missing. Run this from an installed Pterodactyl v1 panel."
+
+    if ! confirm "Download and import official game, application and language eggs into their matching Panel nests?"; then
         info "Cancelled."
         return 0
     fi
@@ -280,11 +288,45 @@ download_egg_catalogues() {
         fi
     done
 
-    local count
-    count="$(find "$base" -type f -name '*.json' | wc -l)"
-    success "Downloaded egg repositories containing $count JSON files."
-    info "Import selected files through Admin > Nests > Import Egg."
-    info "Eggs are downloaded only; nothing is imported into your panel database."
+    helper="$(mktemp)"
+    download_file "$REPO_RAW/scripts/manage-eggs.php" "$helper"
+    info "Importing eggs into category-specific nests. Existing eggs with the same name are skipped."
+    if php "$helper" import "$PANEL_DIR" "$base"; then
+        rm -f "$helper"
+        success "Egg catalogue import finished."
+    else
+        local status=$?
+        rm -f "$helper"
+        fail "Egg import finished with errors (exit code $status). See the lines marked FAILED above."
+    fi
+}
+
+restore_panel() {
+    local helper status
+    choose_panel_dir
+    [[ -f "$PANEL_DIR/artisan" && -f "$PANEL_DIR/.env" ]] || fail "A valid Pterodactyl panel was not found at $PANEL_DIR."
+    [[ -f "$PANEL_DIR/vendor/autoload.php" ]] || fail "Panel Composer dependencies are missing."
+
+    if ! confirm "Remove eggs and nests imported by this installer, and restore the original client/admin theme? Eggs used by servers will be kept."; then
+        info "Cancelled."
+        return 0
+    fi
+
+    helper="$(mktemp)"
+    download_file "$REPO_RAW/scripts/manage-eggs.php" "$helper"
+    if php "$helper" restore "$PANEL_DIR" "/opt/falix-pterodactyl-eggs"; then
+        rm -f "$helper"
+    else
+        status=$?
+        rm -f "$helper"
+        error "Some imported eggs or nests were kept because they are in use or still have dependencies (exit code $status)."
+    fi
+
+    restore_theme
+    cd "$PANEL_DIR"
+    php artisan view:clear
+    php artisan config:clear
+    success "Panel restore process finished. Check any KEPT messages above before deleting anything manually."
 }
 
 show_menu() {
@@ -305,12 +347,7 @@ show_menu() {
         1) run_upstream_installer full ;;
         2) run_upstream_installer wings ;;
         3) theme_existing_panel ;;
-        4)
-            choose_panel_dir
-            if confirm "Restore the original client and admin templates?"; then
-                restore_theme
-            fi
-            ;;
+        4) restore_panel ;;
         5) download_egg_catalogues ;;
         0) exit 0 ;;
         *) error "Invalid menu selection." ;;
