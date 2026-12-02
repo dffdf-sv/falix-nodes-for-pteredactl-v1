@@ -121,7 +121,15 @@ install_theme() {
     css="$assets/$THEME_ID.css"
     link_url="/themes/$THEME_ID.css?v=$THEME_VERSION"
     script_url="/themes/modrinth-manager.js?v=$THEME_VERSION"
-    api_routes="$PANEL_DIR/routes/api.php"
+    # Pterodactyl v1 uses api-client.php / api-application.php rather than api.php.
+    # Prefer the client route file because this manager uses the signed-in client session.
+    if [[ -f "$PANEL_DIR/routes/api-client.php" ]]; then
+        api_routes="$PANEL_DIR/routes/api-client.php"
+    elif [[ -f "$PANEL_DIR/routes/api.php" ]]; then
+        api_routes="$PANEL_DIR/routes/api.php"
+    else
+        fail "Pterodactyl API route files were not found (expected routes/api-client.php)."
+    fi
     controller_dir="$PANEL_DIR/app/Http/Controllers/Api"
     route_file="$PANEL_DIR/routes/falix-modrinth.php"
     controller_file="$controller_dir/FalixModrinthController.php"
@@ -234,12 +242,18 @@ PY
 }
 
 restore_theme() {
-    local wrapper admin assets css backup_app_name api_routes
+    local wrapper admin assets css backup_app_name api_routes candidate
     wrapper="$PANEL_DIR/resources/views/templates/wrapper.blade.php"
     admin="$PANEL_DIR/resources/views/layouts/admin.blade.php"
     assets="$PANEL_DIR/public/themes"
     css="$assets/$THEME_ID.css"
-    api_routes="$PANEL_DIR/routes/api.php"
+    api_routes=""
+    for candidate in "$PANEL_DIR/routes/api-client.php" "$PANEL_DIR/routes/api.php"; do
+        if [[ -f "$candidate.falix-theme.bak" ]]; then
+            api_routes="$candidate"
+            break
+        fi
+    done
     backup_app_name="$PANEL_DIR/.env.falix-theme-app-name.bak"
 
     if [[ ! -f "$wrapper.falix-theme.bak" && ! -f "$admin.falix-theme.bak" ]]; then
@@ -270,7 +284,7 @@ PY
         rm -f "$css"
     fi
     rm -f "$assets/modrinth-manager.js"
-    if [[ -f "$api_routes.falix-theme.bak" ]]; then
+    if [[ -n "$api_routes" && -f "$api_routes.falix-theme.bak" ]]; then
         cp -a "$api_routes.falix-theme.bak" "$api_routes"
     fi
     if [[ -f "$PANEL_DIR/routes/falix-modrinth.php.falix-theme.bak" ]]; then
