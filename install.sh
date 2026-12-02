@@ -147,16 +147,16 @@ path = pathlib.Path(sys.argv[1])
 content = path.read_text()
 marker = "<!-- Falix Modrinth mod manager -->"
 script = '<script defer src="' + sys.argv[2] + '"></script>'
-pattern = re.compile(r'(?m)^[ \\t]*<!-- Falix Modrinth mod manager -->[ \\t]*\\n[ \\t]*<script defer src="/themes/modrinth-manager\\.js[^"]*"></script>')
-old = re.compile(r'<script defer src="/themes/modrinth-manager\\.js[^"]*"></script>')
+pattern = re.compile(r'(?m)^[ \\t]*<!-- Falix Modrinth mod manager -->[ \\t]*\n[ \\t]*<script defer src="/themes/modrinth-manager\.js[^"]*"></script>')
+old = re.compile(r'<script defer src="/themes/modrinth-manager\.js[^"]*"></script>')
 if pattern.search(content):
-    content = pattern.sub(lambda _: "        " + marker + "\\n        " + script, content, count=1)
+    content = pattern.sub(lambda _: "        " + marker + "\n        " + script, content, count=1)
 elif old.search(content):
-    content = old.sub(lambda _: marker + "\\n        " + script, content, count=1)
+    content = old.sub(lambda _: marker + "\n        " + script, content, count=1)
 else:
     if "</head>" not in content:
         raise SystemExit("Cannot safely install Modrinth manager script in " + str(path))
-    content = content.replace("</head>", "        " + marker + "\\n        " + script + "\\n    </head>", 1)
+    content = content.replace("</head>", "        " + marker + "\n        " + script + "\n    </head>", 1)
 path.write_text(content)
 PY
 
