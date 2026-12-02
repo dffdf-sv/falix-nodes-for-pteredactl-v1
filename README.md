@@ -28,7 +28,7 @@ For a panel-only theme install, choose **3**. The installer asks for the existin
 
 The theme is applied to both the Pterodactyl v1 client UI and the AdminLTE admin area. It includes a dark navy palette, blue highlights, refreshed server cards, navigation, buttons, form controls, tables, dialogs, and responsive refinements. You can optionally set the panel display name.
 
-The installer backs up the original templates and .env before changing them. Choose menu item **4** to restore those saved files. Panel updates may replace the modified Blade templates; re-run menu item **3** after a panel update to re-apply the theme.
+The installer backs up the original client/admin templates and, only when you change the panel name, the original APP_NAME setting. Choose menu item **4** to restore those saved values without reverting unrelated .env changes. Panel updates may replace the modified Blade templates; re-run menu item **3** after a panel update to re-apply the theme.
 
 ## Eggs
 
