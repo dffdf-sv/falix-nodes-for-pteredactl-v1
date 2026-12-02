@@ -338,8 +338,8 @@ show_menu() {
     printf '  1) Install Panel (or Panel + Wings), then theme it\n'
     printf '  2) Skip Panel installation — install Wings only\n'
     printf '  3) Skip installation — theme an existing Panel\n'
-    printf '  4) Restore the original Panel appearance\n'
-    printf '  5) Download official egg catalogues\n'
+    printf '  4) Restore Panel (remove imported eggs and theme)\n'
+    printf '  5) Import official eggs into their matching nests\n'
     printf '  0) Exit\n\n'
     read -r -p 'Select an option: ' choice </dev/tty
 
