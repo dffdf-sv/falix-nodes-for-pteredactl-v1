@@ -19,12 +19,17 @@ jobs:
       - name: Check Modrinth manager JavaScript syntax
         run: node --check theme/modrinth-manager.js
       - name: Check PHP syntax
-        run: php -l scripts/manage-eggs.php
+        run: |
+          php -l scripts/manage-eggs.php
+          php -l routes/falix-modrinth.php
+          php -l app/Http/Controllers/Api/FalixModrinthController.php
       - name: Check theme asset
         run: test -s theme/falix-inspired.css
       - name: Verify installer references its theme
         run: grep -F 'theme/$THEME_ID.css' install.sh
       - name: Verify installer downloads Modrinth manager
         run: grep -F 'theme/modrinth-manager.js' install.sh
+      - name: Verify installer installs Modrinth proxy
+        run: grep -F 'FalixModrinthController.php' install.sh
       - name: Verify installer invokes managed egg importer
         run: grep -F 'scripts/manage-eggs.php' install.sh
