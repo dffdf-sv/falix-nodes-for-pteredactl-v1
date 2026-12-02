@@ -124,6 +124,7 @@ PY
 
     printf "\nOptional branding: enter the name shown in the panel header/browser title.\n"
     printf "Leave blank to keep the current name.\n"
+    [[ -e "$PANEL_DIR/.env.falix-theme.bak" ]] || cp -a "$PANEL_DIR/.env" "$PANEL_DIR/.env.falix-theme.bak"
     local brand
     read -r -p "Panel display name: " brand </dev/tty
     apply_brand_name "$brand"
@@ -147,6 +148,7 @@ restore_theme() {
     [[ -f "$admin.falix-theme.bak" ]] || fail "No admin theme backup found in $PANEL_DIR."
     cp -a "$wrapper.falix-theme.bak" "$wrapper"
     cp -a "$admin.falix-theme.bak" "$admin"
+    if [[ -f "$PANEL_DIR/.env.falix-theme.bak" ]]; then cp -a "$PANEL_DIR/.env.falix-theme.bak" "$PANEL_DIR/.env"; fi
     if [[ -f "$assets_dir/$THEME_ID.css.falix-theme.bak" ]]; then
         cp -a "$assets_dir/$THEME_ID.css.falix-theme.bak" "$assets_dir/$THEME_ID.css"
     else
@@ -183,6 +185,35 @@ run_upstream_installer() {
     fi
 }
 
+
+download_egg_catalogues() {
+    local base="/opt/falix-pterodactyl-eggs"
+    local repo
+    if ! confirm "Download the official Pterodactyl game, application and language egg repositories to $base?"; then
+        info "Cancelled."
+        return 0
+    fi
+    if ! command -v git >/dev/null 2>&1; then
+        apt-get update
+        DEBIAN_FRONTEND=noninteractive apt-get install -y git
+    fi
+    mkdir -p "$base"
+    for repo in game-eggs application-eggs generic-eggs; do
+        if [[ -d "$base/$repo/.git" ]]; then
+            info "Updating $repo..."
+            git -C "$base/$repo" pull --ff-only
+        else
+            info "Downloading $repo..."
+            git clone --depth 1 "https://github.com/pterodactyl/$repo.git" "$base/$repo"
+        fi
+    done
+    local count
+    count="$(find "$base" -type f -name '*.json' | wc -l)"
+    ok "Egg repositories downloaded: $count JSON files."
+    info "For Panel v1, import the JSON eggs manually in Admin > Nests > Import Egg."
+    info "Files are stored in $base. Nothing has been inserted into your database."
+}
+
 show_menu() {
     clear 2>/dev/null || true
     printf '%b' "$BLUE"
@@ -195,6 +226,7 @@ BANNER
     printf "  2) Skip Panel installation — install Wings only\n"
     printf "  3) Skip installation — theme an existing Panel\n"
     printf "  4) Restore the original Panel appearance\n"
+    printf "  5) Download official egg catalogues\n"
     printf "  0) Exit\n\n"
     read -r -p "Select an option: " choice </dev/tty
     case "$choice" in
@@ -204,6 +236,7 @@ BANNER
         4)
             if confirm "Restore the original client and admin templates?"; then restore_theme; else info "Cancelled."; fi
             ;;
+        5) download_egg_catalogues ;;
         0) exit 0 ;;
         *) warn "Invalid selection." ;;
     esac
