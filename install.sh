@@ -63,6 +63,11 @@ download_file() {
 apply_brand_name() {
     local brand="$1"
     [[ -n "$brand" ]] || return 0
+    local name_backup="$PANEL_DIR/.env.falix-theme-app-name.bak"
+    if [[ ! -f "$name_backup" ]]; then
+        if grep -m1 '^APP_NAME=' "$PANEL_DIR/.env" > "$name_backup"; then :; else : > "$name_backup"; fi
+        chmod 0600 "$name_backup"
+    fi
     python3 - "$PANEL_DIR/.env" "$brand" <<'PY'
 import pathlib, re, sys
 path = pathlib.Path(sys.argv[1])
@@ -127,7 +132,6 @@ PY
 
     printf "\nOptional branding: enter the name shown in the panel header/browser title.\n"
     printf "Leave blank to keep the current name.\n"
-    [[ -e "$PANEL_DIR/.env.falix-theme.bak" ]] || cp -a "$PANEL_DIR/.env" "$PANEL_DIR/.env.falix-theme.bak"
     local brand
     read -r -p "Panel display name: " brand </dev/tty
     if [[ -n "$brand" && ! "$brand" =~ ^[A-Za-z0-9][A-Za-z0-9 ._-]{0,39}$ ]]; then
@@ -154,7 +158,18 @@ restore_theme() {
     [[ -f "$admin.falix-theme.bak" ]] || fail "No admin theme backup found in $PANEL_DIR."
     cp -a "$wrapper.falix-theme.bak" "$wrapper"
     cp -a "$admin.falix-theme.bak" "$admin"
-    if [[ -f "$PANEL_DIR/.env.falix-theme.bak" ]]; then cp -a "$PANEL_DIR/.env.falix-theme.bak" "$PANEL_DIR/.env"; fi
+    if [[ -f "$PANEL_DIR/.env.falix-theme-app-name.bak" ]]; then
+        python3 - "$PANEL_DIR/.env" "$PANEL_DIR/.env.falix-theme-app-name.bak" <<'PY'
+import pathlib, sys
+env_path = pathlib.Path(sys.argv[1])
+backup_path = pathlib.Path(sys.argv[2])
+old_line = backup_path.read_text().rstrip("\n")
+lines = [line for line in env_path.read_text().splitlines() if not line.startswith("APP_NAME=")]
+if old_line:
+    lines.append(old_line)
+env_path.write_text("\n".join(lines) + "\n")
+PY
+    fi
     if [[ -f "$assets_dir/$THEME_ID.css.falix-theme.bak" ]]; then
         cp -a "$assets_dir/$THEME_ID.css.falix-theme.bak" "$assets_dir/$THEME_ID.css"
     else
