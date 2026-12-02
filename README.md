@@ -1,6 +1,6 @@
 # Falix-inspired Pterodactyl v1
 
-A single-command Ubuntu installer, a dark Falix-inspired theme for the Pterodactyl v1 client and admin panel, and an optional downloader for the official Pterodactyl egg libraries.
+A single-command Ubuntu installer, Falix-inspired theme for the Pterodactyl v1 client and admin panel, and managed importer for the official Pterodactyl egg catalogues.
 
 This is an independent community project. It is not affiliated with or endorsed by Falix or the Pterodactyl project.
 
@@ -12,43 +12,52 @@ Run from an interactive terminal:
 curl -fsSL https://raw.githubusercontent.com/dffdf-sv/falix-nodes-for-pteredactl-v1/main/install.sh | sudo bash
 ```
 
-The installer requires Ubuntu 26.04 on amd64 or arm64, root access, and an interactive terminal. It presents these choices:
+The installer requires Ubuntu 26.04 on amd64 or arm64, root access, and an interactive terminal.
 
 | Menu | Action |
 |---|---|
-| 1 | Launch the Pterodactyl community installer. Select Panel only or Panel + Wings in its menu, then apply the theme when prompted. |
-| 2 | Skip Panel installation. Launch the community installer and select Wings only. Afterwards, you can choose to theme an existing panel at its default or custom path. |
-| 3 | Skip all server installation. Apply the theme to an existing Pterodactyl v1 panel. |
-| 4 | Restore the saved original client/admin templates and original APP_NAME. |
-| 5 | Download official game, application, and generic egg repositories into `/opt/falix-pterodactyl-eggs`. |
-
-For a panel-only theme install, choose **3**. The installer asks for the existing panel directory (default: `/var/www/pterodactyl`).
+| 1 | Launch the community installer. Choose Panel only or Panel + Wings, then optionally apply the theme. |
+| 2 | Skip Panel installation and launch the community installer for Wings only. You can theme an existing panel afterwards. |
+| 3 | Skip server installation and theme an existing Pterodactyl v1 panel. |
+| 4 | Restore the original panel templates/name and remove eggs/nests imported by this installer. Eggs in use are kept. |
+| 5 | Download and import official game, application and language eggs into category-specific nests. |
+| 0 | Exit. |
 
 ## Theme
 
-The theme is applied to both the Pterodactyl v1 client UI and the AdminLTE admin area. It includes a dark navy palette, blue highlights, refreshed server cards, navigation, buttons, form controls, tables, dialogs, and responsive refinements. You can optionally set the panel display name.
+The theme is applied to both the Pterodactyl v1 client UI and AdminLTE admin area. It includes a dark navy palette, blue highlights, refreshed server cards, navigation, buttons, form controls, tables, dialogs, and responsive refinements. You can optionally set the panel display name.
 
-The installer backs up the original client/admin templates and, only when you change the panel name, the original APP_NAME setting. Choose menu item **4** to restore those saved values without reverting unrelated .env changes. Panel updates may replace the modified Blade templates; re-run menu item **3** after a panel update to re-apply the theme.
+Original client/admin templates are backed up once. If you change APP_NAME, its previous value is backed up separately. Menu item **4** restores these saved values without reverting unrelated .env settings.
 
-## Eggs
+## Egg catalogue import
 
-Menu item **5** downloads the official Pterodactyl repositories:
+Menu item **5** downloads and imports these official repositories:
 
 - https://github.com/pterodactyl/game-eggs
 - https://github.com/pterodactyl/application-eggs
 - https://github.com/pterodactyl/generic-eggs
 
-For Pterodactyl v1, import chosen egg JSON files from the panel's **Admin → Nests → Import Egg** page. The downloader does not insert eggs into the database or overwrite existing eggs.
+Eggs are imported through Pterodactyl v1's own `EggImporterService`, not copied into an arbitrary folder or inserted using hand-written SQL. Each source category becomes a Nest:
+- Game folders are grouped under **Games — [category]**.
+- Application folders are grouped under **Applications — [category]**.
+- Language folders are grouped under **Languages — [category]**.
 
-## What this provides — and what it does not
+Existing eggs with the same name in the target nest are skipped. The importer records only eggs and nests it created in `/var/lib/falix-pterodactyl/managed-eggs.json`.
 
-The visual theme and installer are included. Pterodactyl's existing server-management features remain available, including console, file manager, schedules, backups, databases and subusers (subject to each server's permissions and configuration).
+**Security:** eggs contain Docker images, startup commands and installation scripts. Review community egg content before deploying servers that use it.
 
-This repository does **not yet** implement a separate Falix-style hosting business backend: customer billing, credit balances, public server ordering, automated plan/resource quotas, promotional systems, cross-node placement, off-site backup storage, or a full customer website. Those require additional services, database design, API permissions, and operational configuration; a CSS theme cannot add them.
+## Restore
 
-## Safety notes
+Menu item **4** removes only eggs recorded as imported by this installer, then removes only nests created by this installer if they are empty and have no servers. Eggs that are used by servers or have dependent eggs are kept, and the installer reports them. It then restores the original client/admin templates and the previous APP_NAME value.
 
-- Take a VPS snapshot and a database/file backup before installing or theming a production panel.
-- Option 1/2 runs the third-party community Panel/Wings installer at https://pterodactyl-installer.se. Review its source and prompts before proceeding.
-- The theme only changes panel templates, APP_NAME (when supplied), and its own public CSS file. It does not change server allocations, limits, passwords, API keys, or database records.
-- The installer has not been run against a live Ubuntu host as part of this repository change. Use a test server first.
+Eggs or nests that existed before this installer are not recorded or removed. The restore process does not delete servers, server data, users, nodes, allocations or databases.
+
+## Scope and safety
+
+Pterodactyl's existing server-management features remain available, including console, file manager, schedules, backups, databases and subusers (subject to each server's permissions and configuration).
+
+This project does **not** yet implement a separate Falix-style hosting business backend: customer billing, credit balances, public server ordering, automated plan/resource quotas, promotional systems, cross-node placement, off-site backup storage, or a full customer website.
+
+- Take a VPS snapshot and database/file backup before changing a production panel.
+- Options 1/2 run the third-party community installer at https://pterodactyl-installer.se. Review its source and prompts before proceeding.
+- The theme and egg manager have not been tested against a live production host as part of this repository change. Use a test panel first.
