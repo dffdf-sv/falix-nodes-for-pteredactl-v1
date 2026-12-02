@@ -177,7 +177,7 @@ run_upstream_installer() {
     download_file "$UPSTREAM_INSTALLER" "$tmp"
     chmod 0700 "$tmp"
     if [[ "$mode" == "full" ]]; then
-        printf "\nIn the next menu, choose the Panel + Wings option for a new complete setup.\n"
+        printf "\nIn the next menu, choose Panel only or Panel + Wings, depending on your setup.\n"
     else
         printf "\nIn the next menu, choose Wings only. Do NOT choose Panel.\n"
     fi
@@ -233,7 +233,7 @@ show_menu() {
            VERSION 1
 BANNER
     printf '%b\n\n' "$RESET"
-    printf "  1) Install Panel + Wings, then apply theme\n"
+    printf "  1) Install Panel (or Panel + Wings), then apply theme\n"
     printf "  2) Skip Panel installation — install Wings only\n"
     printf "  3) Skip installation — theme an existing Panel\n"
     printf "  4) Restore the original Panel appearance\n"
