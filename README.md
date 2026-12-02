@@ -16,8 +16,8 @@ The installer requires Ubuntu 26.04 on amd64 or arm64, root access, and an inter
 
 | Menu | Action |
 |---|---|
-| 1 | Launch the Pterodactyl community installer. Select Panel + Wings in its menu, then apply the theme when prompted. |
-| 2 | Skip Panel installation. Launch the community installer and select Wings only. An existing panel at the default path can still be themed afterwards. |
+| 1 | Launch the Pterodactyl community installer. Select Panel only or Panel + Wings in its menu, then apply the theme when prompted. |
+| 2 | Skip Panel installation. Launch the community installer and select Wings only. Afterwards, you can choose to theme an existing panel at its default or custom path. |
 | 3 | Skip all server installation. Apply the theme to an existing Pterodactyl v1 panel. |
 | 4 | Restore the saved original client/admin templates and original APP_NAME. |
 | 5 | Download official game, application, and generic egg repositories into `/opt/falix-pterodactyl-eggs`. |
