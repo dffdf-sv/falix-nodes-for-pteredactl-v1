@@ -127,6 +127,9 @@ PY
     [[ -e "$PANEL_DIR/.env.falix-theme.bak" ]] || cp -a "$PANEL_DIR/.env" "$PANEL_DIR/.env.falix-theme.bak"
     local brand
     read -r -p "Panel display name: " brand </dev/tty
+    if [[ -n "$brand" && ! "$brand" =~ ^[A-Za-z0-9][A-Za-z0-9 ._-]{0,39}$ ]]; then
+        fail "Use a display name with letters, numbers, spaces, dots, underscores or hyphens (maximum 40 characters)."
+    fi
     apply_brand_name "$brand"
 
     chown root:root "$css_file"
@@ -176,12 +179,17 @@ run_upstream_installer() {
         printf "\nIn the next menu, choose Wings only. Do NOT choose Panel.\n"
     fi
     printf "The upstream installer will ask its own setup questions.\n\n"
-    bash "$tmp" </dev/tty
-    rm -f "$tmp"
-    if [[ -f "$DEFAULT_PANEL_DIR/artisan" ]]; then
-        if confirm "A panel was found at $DEFAULT_PANEL_DIR. Apply the theme now?"; then apply_theme; fi
+    if bash "$tmp" </dev/tty; then
+        rm -f "$tmp"
     else
-        info "No panel was detected at $DEFAULT_PANEL_DIR, so no theme was applied."
+        local status=$?
+        rm -f "$tmp"
+        fail "The community installer exited with status $status."
+    fi
+    if confirm "Do you have an existing Pterodactyl v1 panel that should receive the theme?"; then
+        apply_theme
+    else
+        info "Theme step skipped."
     fi
 }
 
