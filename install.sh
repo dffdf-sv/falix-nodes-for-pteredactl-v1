@@ -242,7 +242,7 @@ PY
 }
 
 restore_theme() {
-    local wrapper admin assets css backup_app_name api_routes
+    local wrapper admin assets css backup_app_name api_routes candidate
     wrapper="$PANEL_DIR/resources/views/templates/wrapper.blade.php"
     admin="$PANEL_DIR/resources/views/layouts/admin.blade.php"
     assets="$PANEL_DIR/public/themes"
