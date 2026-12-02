@@ -1,0 +1,22 @@
+name: Validate installer
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  syntax:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Check Bash syntax
+        run: bash -n install.sh
+      - name: Check theme asset
+        run: test -s theme/falix-inspired.css
+      - name: Verify installer references its theme
+        run: grep -F 'theme/$THEME_ID.css' install.sh
