@@ -147,7 +147,7 @@ path = pathlib.Path(sys.argv[1])
 content = path.read_text()
 marker = "<!-- Falix Modrinth mod manager -->"
 script = '<script defer src="' + sys.argv[2] + '"></script>'
-pattern = re.compile(r'(?m)^[ \\t]*<!-- Falix Modrinth mod manager -->[ \\t]*\n[ \\t]*<script defer src="/themes/modrinth-manager\.js[^"]*"></script>')
+pattern = re.compile(r'(?m)^[ \t]*<!-- Falix Modrinth mod manager -->[ \t]*\n[ \t]*<script defer src="/themes/modrinth-manager\.js[^"]*"></script>')
 old = re.compile(r'<script defer src="/themes/modrinth-manager\.js[^"]*"></script>')
 if pattern.search(content):
     content = pattern.sub(lambda _: "        " + marker + "\n        " + script, content, count=1)
