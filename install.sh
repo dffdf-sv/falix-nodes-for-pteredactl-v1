@@ -1,66 +1,215 @@
 #!/usr/bin/env bash
-# Falix-inspired Pterodactyl v1 bootstrap
-# Target: Canonical Ubuntu 26.04 LTS (amd64/arm64)
-#
-# This bootstrap uses the maintained community installer to deploy the
-# official Pterodactyl Panel/Wings. It does NOT yet install a Falix-style
-# theme or custom backend; those components will be added to this repository
-# separately. Review the upstream installer before running it.
-
+# Falix-inspired Pterodactyl v1 installer for Canonical Ubuntu 26.04 LTS.
+# Supports amd64 and arm64. Visual changes only; see README for feature scope.
 set -Eeuo pipefail
 
-readonly UPSTREAM_INSTALLER="https://pterodactyl-installer.se"
+REPO_RAW="https://raw.githubusercontent.com/dffdf-sv/falix-nodes-for-pteredactl-v1/main"
+UPSTREAM_INSTALLER="https://pterodactyl-installer.se"
+DEFAULT_PANEL_DIR="/var/www/pterodactyl"
+THEME_ID="falix-inspired"
+THEME_VERSION="1.0.0"
+RED='\033[31m'; GREEN='\033[32m'; BLUE='\033[36m'; RESET='\033[0m'
 
-red() { printf '\033[31m%s\033[0m\n' "$*" >&2; }
-green() { printf '\033[32m%s\033[0m\n' "$*"; }
-info() { printf '\033[36m%s\033[0m\n' "$*"; }
+info() { printf '%b\n' "$BLUE$*$RESET"; }
+ok() { printf '%b\n' "$GREEN$*$RESET"; }
+warn() { printf '%b\n' "$RED$*$RESET" >&2; }
+fail() { warn "ERROR: $*"; exit 1; }
+trap 'code=$?; if [[ $code -ne 0 ]]; then warn "Installer stopped (exit $code)."; fi' EXIT
 
-fail() { red "ERROR: $*"; exit 1; }
-
-[[ "${EUID}" -eq 0 ]] || fail "Run as root: sudo bash install.sh"
-
-[[ -r /etc/os-release ]] || fail "Cannot identify operating system."
+[[ "$EUID" -eq 0 ]] || fail "Run as root, for example: curl -fsSL https://raw.githubusercontent.com/dffdf-sv/falix-nodes-for-pteredactl-v1/main/install.sh | sudo bash"
+[[ -r /etc/os-release ]] || fail "Cannot identify this operating system."
 # shellcheck disable=SC1091
 source /etc/os-release
-
-[[ "${ID:-}" == "ubuntu" ]] || fail "This installer targets Canonical Ubuntu 26.04 only."
-[[ "${VERSION_ID:-}" == "26.04" ]] || fail "Detected Ubuntu ${VERSION_ID:-unknown}; required version is 26.04."
+[[ "$ID" == "ubuntu" && "$VERSION_ID" == "26.04" ]] || fail "This installer targets Canonical Ubuntu 26.04. Detected: $PRETTY_NAME."
 
 ARCH="$(dpkg --print-architecture)"
 case "$ARCH" in
-  amd64|arm64) ;;
-  *) fail "Unsupported architecture: $ARCH (supported: amd64, arm64)." ;;
+    amd64|arm64) ;;
+    *) fail "Unsupported CPU architecture: $ARCH." ;;
 esac
+[[ -e /dev/tty ]] || fail "Run this command from an interactive terminal."
 
-if [[ -n "${SSH_CONNECTION:-}" ]]; then
-  info "SSH session detected."
+if ! command -v curl >/dev/null 2>&1 || ! command -v python3 >/dev/null 2>&1; then
+    apt-get update
+    DEBIAN_FRONTEND=noninteractive apt-get install -y curl ca-certificates python3
 fi
 
-command -v curl >/dev/null 2>&1 || {
-  apt-get update
-  apt-get install -y curl ca-certificates
+confirm() {
+    local answer
+    read -r -p "$1 Type YES to continue: " answer </dev/tty
+    [[ "$answer" == "YES" ]]
+}
+press_enter() {
+    printf "\nPress Enter to return to the menu..."
+    read -r _ </dev/tty || true
+}
+choose_panel_dir() {
+    local detected="$DEFAULT_PANEL_DIR"
+    local candidate supplied
+    for candidate in "$DEFAULT_PANEL_DIR" /var/www/pterodactyl-panel /var/www/panel; do
+        if [[ -f "$candidate/artisan" && -f "$candidate/.env" ]]; then
+            detected="$candidate"
+            break
+        fi
+    done
+    read -r -p "Pterodactyl panel directory [$detected]: " supplied </dev/tty
+    if [[ -n "$supplied" ]]; then PANEL_DIR="$supplied"; else PANEL_DIR="$detected"; fi
+    PANEL_DIR="$(realpath -m "$PANEL_DIR")"
+}
+download_file() {
+    curl --proto '=https' --tlsv1.2 --fail --location --silent --show-error "$1" -o "$2"
+    [[ -s "$2" ]] || fail "Download was empty: $1"
+}
+apply_brand_name() {
+    local brand="$1"
+    [[ -n "$brand" ]] || return 0
+    python3 - "$PANEL_DIR/.env" "$brand" <<'PY'
+import pathlib, re, sys
+path = pathlib.Path(sys.argv[1])
+value = sys.argv[2].replace("\\", "\\\\").replace('"', '\\"')
+text = path.read_text()
+line = f'APP_NAME="{value}"'
+if re.search(r"(?m)^APP_NAME=.*$", text):
+    text = re.sub(r"(?m)^APP_NAME=.*$", lambda _: line, text, count=1)
+else:
+    text = text.rstrip() + "\n" + line + "\n"
+path.write_text(text)
+PY
 }
 
-info "Falix-inspired Pterodactyl v1 bootstrap"
-printf '\nThis will launch the Pterodactyl community installer.\n'
-printf 'It can install the Panel, Wings, or both.\n'
-printf 'It may change packages, services, firewall rules, and web-server configuration.\n'
-printf 'Back up any existing Pterodactyl installation before continuing.\n\n'
+apply_theme() {
+    choose_panel_dir
+    [[ -f "$PANEL_DIR/artisan" ]] || fail "No Laravel artisan file found in $PANEL_DIR."
+    [[ -f "$PANEL_DIR/.env" ]] || fail "No .env file found in $PANEL_DIR."
+    [[ -f "$PANEL_DIR/resources/views/templates/wrapper.blade.php" ]] || fail "Pterodactyl v1 client wrapper was not found."
+    [[ -f "$PANEL_DIR/resources/views/layouts/admin.blade.php" ]] || fail "Pterodactyl v1 admin layout was not found."
 
-[[ -e /dev/tty ]] || fail "Run this installer from an interactive terminal."
-read -r -p "Continue? Type YES: " confirmation </dev/tty
-[[ "$confirmation" == "YES" ]] || { info "Cancelled."; exit 0; }
+    local assets_dir="$PANEL_DIR/public/themes"
+    local css_file="$assets_dir/$THEME_ID.css"
+    local wrapper="$PANEL_DIR/resources/views/templates/wrapper.blade.php"
+    local admin="$PANEL_DIR/resources/views/layouts/admin.blade.php"
+    local link_url="/themes/$THEME_ID.css?v=$THEME_VERSION"
+    local tmp_css
+    mkdir -p "$assets_dir"
 
-tmp="$(mktemp)"
-trap 'rm -f "$tmp"' EXIT
+    # Preserve the first untouched copy, so repeated updates remain reversible.
+    [[ -e "$wrapper.falix-theme.bak" ]] || cp -a "$wrapper" "$wrapper.falix-theme.bak"
+    [[ -e "$admin.falix-theme.bak" ]] || cp -a "$admin" "$admin.falix-theme.bak"
+    if [[ -e "$css_file" && ! -e "$css_file.falix-theme.bak" ]]; then
+        cp -a "$css_file" "$css_file.falix-theme.bak"
+    fi
 
-info "Downloading upstream installer..."
-curl --fail --location --silent --show-error "$UPSTREAM_INSTALLER" -o "$tmp"
-[[ -s "$tmp" ]] || fail "The upstream installer download was empty."
+    tmp_css="$(mktemp)"
+    download_file "$REPO_RAW/theme/$THEME_ID.css" "$tmp_css"
+    install -m 0644 "$tmp_css" "$css_file"
+    rm -f "$tmp_css"
 
-info "Starting upstream Pterodactyl installer..."
-bash "$tmp" </dev/tty
+    python3 - "$wrapper" "$admin" "$link_url" <<'PY'
+import pathlib, re, sys
+marker = "<!-- Falix-inspired Pterodactyl theme -->"
+link = '<link rel="stylesheet" href="' + sys.argv[3] + '">'
+pattern = r"(?m)^[ \t]*<!-- Falix-inspired Pterodactyl theme -->[ \t]*\n[ \t]*<link rel=\"stylesheet\" href=\"/themes/falix-inspired\.css[^\"]*\">"
+replacement = "        " + marker + "\n        " + link
+for filename in sys.argv[1:3]:
+    path = pathlib.Path(filename)
+    content = path.read_text()
+    if re.search(pattern, content):
+        content = re.sub(pattern, lambda _: replacement, content, count=1)
+    else:
+        if "</head>" not in content:
+            raise SystemExit("Cannot safely install theme link into " + filename + ": no closing head tag")
+        content = content.replace("</head>", "        " + marker + "\n        " + link + "\n    </head>", 1)
+    path.write_text(content)
+PY
 
-green "Upstream installer finished."
-info "Panel/Wings installation is handled by the upstream installer."
-info "Falix-style theme, extra panel pages, and custom egg collection are not part of this bootstrap yet."
+    printf "\nOptional branding: enter the name shown in the panel header/browser title.\n"
+    printf "Leave blank to keep the current name.\n"
+    local brand
+    read -r -p "Panel display name: " brand </dev/tty
+    apply_brand_name "$brand"
+
+    chown root:root "$css_file"
+    chmod 0644 "$css_file"
+    cd "$PANEL_DIR"
+    php artisan view:clear
+    php artisan config:clear
+    php artisan cache:clear || true
+    ok "Falix-inspired theme installed in the client and admin panel."
+    info "Original Blade templates are backed up as *.falix-theme.bak."
+}
+
+restore_theme() {
+    choose_panel_dir
+    local assets_dir="$PANEL_DIR/public/themes"
+    local wrapper="$PANEL_DIR/resources/views/templates/wrapper.blade.php"
+    local admin="$PANEL_DIR/resources/views/layouts/admin.blade.php"
+    [[ -f "$wrapper.falix-theme.bak" ]] || fail "No client theme backup found in $PANEL_DIR."
+    [[ -f "$admin.falix-theme.bak" ]] || fail "No admin theme backup found in $PANEL_DIR."
+    cp -a "$wrapper.falix-theme.bak" "$wrapper"
+    cp -a "$admin.falix-theme.bak" "$admin"
+    if [[ -f "$assets_dir/$THEME_ID.css.falix-theme.bak" ]]; then
+        cp -a "$assets_dir/$THEME_ID.css.falix-theme.bak" "$assets_dir/$THEME_ID.css"
+    else
+        rm -f "$assets_dir/$THEME_ID.css"
+    fi
+    cd "$PANEL_DIR"
+    php artisan view:clear
+    php artisan config:clear
+    ok "Original panel templates restored."
+}
+
+run_upstream_installer() {
+    local mode="$1"
+    local tmp
+    tmp="$(mktemp)"
+    if ! confirm "This downloads and runs the Pterodactyl community installer. It can change packages, firewall, NGINX and services."; then
+        rm -f "$tmp"; info "Cancelled."; return 0
+    fi
+    info "Downloading the community Panel/Wings installer..."
+    download_file "$UPSTREAM_INSTALLER" "$tmp"
+    chmod 0700 "$tmp"
+    if [[ "$mode" == "full" ]]; then
+        printf "\nIn the next menu, choose the Panel + Wings option for a new complete setup.\n"
+    else
+        printf "\nIn the next menu, choose Wings only. Do NOT choose Panel.\n"
+    fi
+    printf "The upstream installer will ask its own setup questions.\n\n"
+    bash "$tmp" </dev/tty
+    rm -f "$tmp"
+    if [[ -f "$DEFAULT_PANEL_DIR/artisan" ]]; then
+        if confirm "A panel was found at $DEFAULT_PANEL_DIR. Apply the theme now?"; then apply_theme; fi
+    else
+        info "No panel was detected at $DEFAULT_PANEL_DIR, so no theme was applied."
+    fi
+}
+
+show_menu() {
+    clear 2>/dev/null || true
+    printf '%b' "$BLUE"
+    cat <<'BANNER'
+  FALIX-INSPIRED PTERODACTYL
+           VERSION 1
+BANNER
+    printf '%b\n\n' "$RESET"
+    printf "  1) Install Panel + Wings, then apply theme\n"
+    printf "  2) Skip Panel installation — install Wings only\n"
+    printf "  3) Skip installation — theme an existing Panel\n"
+    printf "  4) Restore the original Panel appearance\n"
+    printf "  0) Exit\n\n"
+    read -r -p "Select an option: " choice </dev/tty
+    case "$choice" in
+        1) run_upstream_installer full ;;
+        2) run_upstream_installer wings ;;
+        3) apply_theme ;;
+        4)
+            if confirm "Restore the original client and admin templates?"; then restore_theme; else info "Cancelled."; fi
+            ;;
+        0) exit 0 ;;
+        *) warn "Invalid selection." ;;
+    esac
+}
+
+while true; do
+    show_menu
+    press_enter
+done
