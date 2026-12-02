@@ -83,13 +83,19 @@ async function loadServers(){
  }catch(e){select.innerHTML='<option value="">Could not load servers</option>';message('Could not load your server list: '+e.message,'error');}
 }
 function addTopNavLink(){
- const nav=document.querySelector('#app nav, #app header nav, #app [role="navigation"]');
+ const app=document.querySelector('#app');
+ const logo=app?.querySelector('#logo');
+ const headerRow=logo?.parentElement;
+ let nav=headerRow?Array.from(headerRow.children).find(el=>el!==logo):null;
+ if(!nav) nav=app?.querySelector('#app nav, #app header nav, #app [role="navigation"]');
  if(!nav||nav.querySelector('[data-falix-modrinth-link]'))return;
  const link=document.createElement('a');
  link.href='/?modrinth=1';link.dataset.falixModrinthLink='1';link.textContent='Modrinth';
- link.style.cssText='display:inline-flex;align-items:center;padding:10px 14px;margin:0 4px;border-radius:9px;color:inherit;font-weight:600;text-decoration:none;cursor:pointer';
+ link.style.cssText='display:inline-flex;align-items:center;justify-content:center;height:100%;padding:0 20px;margin:0 2px;color:#d1d5db;font-weight:600;text-decoration:none;white-space:nowrap;cursor:pointer;border-bottom:2px solid transparent';
+ link.addEventListener('mouseenter',()=>{link.style.color='#fff';link.style.background='#000'});
+ link.addEventListener('mouseleave',()=>{link.style.color='#d1d5db';link.style.background='transparent'});
  link.addEventListener('click',e=>{e.preventDefault();const url=new URL(location.href);url.searchParams.set('modrinth','1');history.pushState({falixModrinth:true},'',url.pathname+url.search+url.hash);open();});
- nav.appendChild(link);
+ nav.insertBefore(link,nav.firstChild);
 }
 function init(){
  document.body.appendChild(host);$('.launcher').hidden=true;
