@@ -123,6 +123,7 @@ install_theme() {
     link_url="/themes/$THEME_ID.css?v=$THEME_VERSION"
     script_url="/themes/modrinth-manager.js?v=$THEME_VERSION"
     api_routes="$PANEL_DIR/routes/api.php"
+    controller_dir="$PANEL_DIR/app/Http/Controllers/Api"
 
     mkdir -p "$assets"
 
@@ -149,13 +150,19 @@ install_theme() {
     install -m 0644 "$tmp_route" "$PANEL_DIR/routes/falix-modrinth.php"
     rm -f "$tmp_route"
 
+    mkdir -p "$controller_dir"
+    tmp_controller="$(mktemp)"
+    download_file "$REPO_RAW/app/Http/Controllers/Api/FalixModrinthController.php" "$tmp_controller"
+    install -m 0644 "$tmp_controller" "$controller_dir/FalixModrinthController.php"
+    rm -f "$tmp_controller"
+
     python3 - "$api_routes" <<'PY'
 import pathlib, sys
 path = pathlib.Path(sys.argv[1])
 content = path.read_text()
 require = "require_once __DIR__ . '/falix-modrinth.php';"
 if require not in content:
-    content = content.rstrip() + "\\n\\n// Falix Modrinth metadata proxy\\n" + require + "\\n"
+    content = content.rstrip() + "\n\n// Falix Modrinth metadata proxy\n" + require + "\n"
 path.write_text(content)
 PY
 
@@ -263,6 +270,7 @@ PY
         cp -a "$api_routes.falix-theme.bak" "$api_routes"
     fi
     rm -f "$PANEL_DIR/routes/falix-modrinth.php"
+    rm -f "$PANEL_DIR/app/Http/Controllers/Api/FalixModrinthController.php"
 
     cd "$PANEL_DIR"
     php artisan view:clear
