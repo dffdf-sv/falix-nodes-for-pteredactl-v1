@@ -47,26 +47,23 @@ async function ensureMods(id){
  if(!hasMods) await panelRequest('/api/client/servers/'+encodeURIComponent(id)+'/files/create-folder',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({root:'/',name:'mods'})});
 }
 async function installSelected(){
- const id=$('#server').value||getServer(),v=versions[Number($('#version').value)];if(!id){message('Open a server page before installing a mod.','error');return;}if(!v)return;
+ const id=$('#server').value||getServer(),v=versions[Number($('#version').value)];
+ if(!id){message('Open a server page before installing a mod.','error');return;}
+ if(!v)return;
  const file=v.files.find(f=>f.primary&&f.filename?.toLowerCase().endsWith('.jar'))||v.files.find(f=>f.filename?.toLowerCase().endsWith('.jar'));
  if(!file||!file.filename?.toLowerCase().endsWith('.jar')){message('This release does not contain a JAR file.','error');return;}
- if(!/^https:\/\/cdn\.modrinth\.com\//i.test(file.url)){message('Modrinth returned an unexpected download address. Installation stopped.','error');return;}
+ if(!/^https:\\/\\/cdn\\.modrinth\\.com\\//i.test(file.url)){message('Modrinth returned an unexpected download address. Installation stopped.','error');return;}
  if(file.size&&file.size>MAX){message('This mod is larger than the 100 MB safety limit.','error');return;}
  const button=$('#install');button.disabled=true;button.textContent='Installing…';message('Checking server access and preparing /mods…');
  try{
   await ensureMods(id);
   const list=await panelRequest('/api/client/servers/'+encodeURIComponent(id)+'/files/list?directory=%2Fmods');
   if((list.data||[]).some(x=>x.attributes?.name===file.filename))throw new Error('A file named '+file.filename+' already exists in /mods. Remove or rename it before installing this version.');
-  message('Downloading the selected mod from Modrinth…');
-  const download=await fetch(file.url,{mode:'cors',credentials:'omit'});if(!download.ok)throw new Error('Modrinth could not provide this file. Try another release.');
-  const blob=await download.blob();if(blob.size>MAX)throw new Error('This mod is larger than the 100 MB safety limit.');
-  const jar=new File([blob],file.filename,{type:'application/java-archive'});
-  const upload=await panelRequest('/api/client/servers/'+encodeURIComponent(id)+'/files/upload?directory=%2Fmods');
-  const url=upload?.attributes?.url;if(!url||!/^https:\/\//i.test(url))throw new Error('The Panel did not return a valid upload address.');
-  const form=new FormData();form.append('files',jar,jar.name);
-  const sent=await fetch(url,{method:'POST',body:form});if(!sent.ok)throw new Error('Server upload failed ('+sent.status+'). Check node connectivity and try again.');
-  message(file.filename+' was installed in /mods. Restart the server when ready to load it.','good');button.textContent='Installed';
- }catch(e){message(e.message||'Installation failed. Check your server permissions and try again.','error');button.disabled=false;button.textContent='Try again';}
+  message('Asking the server node to download the mod directly from Modrinth…');
+  await panelRequest('/api/client/servers/'+encodeURIComponent(id)+'/files/pull',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url:file.url,directory:'/mods',filename:file.filename})});
+  message(file.filename+' download was sent to the server. Check File Manager → mods; restart the server when ready.','good');
+  button.textContent='Sent to server';
+ }catch(e){message(e.message||'Installation failed. Check that the server is online and that you have file-create permission.','error');button.disabled=false;button.textContent='Try again';}
 }
 async function loadServers(){
  const select=$('#server');
@@ -83,101 +80,41 @@ async function loadServers(){
  }catch(e){select.innerHTML='<option value="">Could not load servers</option>';message('Could not load your server list: '+e.message,'error');}
 }
 
-const MC_MANIFEST='https://piston-meta.mojang.com/mc/game/version_manifest_v2.json';
-const VERSION_KEYS=['MINECRAFT_VERSION','MC_VERSION','SERVER_VERSION','PAPER_VERSION','PURPUR_VERSION','VANILLA_VERSION'];
-let mcVersions=[], versionControl=null, versionLoading=false;
-function addGameVersionControl(){
- const input=document.querySelector('#app input[placeholder="Type a command..."]');
- if(!input||!input.parentElement)return;
- const bar=input.parentElement;
- if(bar.querySelector('[data-falix-version-control]'))return;
- bar.style.display='flex';bar.style.alignItems='center';bar.style.gap='8px';bar.style.flexWrap='nowrap';
- input.style.flex='1 1 auto';input.style.width='1px';input.style.minWidth='0';
- const icon=Array.from(bar.children).find(x=>x!==input);
- if(icon)icon.style.display='none';
- const wrap=document.createElement('div');wrap.dataset.falixVersionControl='1';
- wrap.style.cssText='display:flex;align-items:center;gap:7px;flex:0 0 auto;padding-right:8px;max-width:55%';
- const select=document.createElement('select');select.setAttribute('aria-label','Minecraft game version');
- select.style.cssText='max-width:145px;min-width:105px;height:36px;padding:0 8px;border:1px solid #30435d;border-radius:8px;background:#101e31;color:#e8eef8;font-size:12px';
- select.innerHTML='<option value="">Game version</option>';
- const button=document.createElement('button');button.type='button';button.textContent='Change';button.style.cssText='height:36px;padding:0 11px;border:0;border-radius:8px;background:#347ff0;color:white;font-size:12px;font-weight:700;cursor:pointer';
- const status=document.createElement('span');status.style.cssText='display:none;max-width:190px;color:#91a4bc;font-size:11px;white-space:normal';
- wrap.append(select,button,status);bar.appendChild(wrap);
- versionControl={select,button,status};
- button.addEventListener('click',applyGameVersion);
- loadMinecraftVersions();
-}
-function setVersionStatus(text){if(!versionControl)return;versionControl.status.textContent=text;versionControl.status.style.display=text?'inline':'none';}
-async function loadMinecraftVersions(){
- if(!versionControl||versionLoading)return;
- versionLoading=true;versionControl.button.disabled=true;versionControl.button.textContent='Loading';
- try{
-  const r=await fetch(MC_MANIFEST,{credentials:'omit'});if(!r.ok)throw new Error('Minecraft version list could not be loaded.');
-  const data=await r.json();mcVersions=(data.versions||[]).filter(v=>v.type==='release');
-  versionControl.select.innerHTML='<option value="">Choose version…</option>'+mcVersions.map(v=>'<option value="'+esc(v.id)+'">'+esc(v.id)+'</option>').join('');
-  await loadCurrentMinecraftVersion();
- }catch(e){setVersionStatus(e.message);}
- finally{versionLoading=false;if(versionControl){versionControl.button.disabled=false;versionControl.button.textContent='Change';}}
-}
-async function loadCurrentMinecraftVersion(){
- const id=getServer();if(!id||!versionControl)return;
- try{
-  const data=await panelRequest('/api/client/servers/'+encodeURIComponent(id)+'/startup');
-  const vars=data?.data?.attributes?.variables||[];
-  const variable=vars.find(v=>VERSION_KEYS.includes(String(v.env_variable||'').toUpperCase()));
-  if(!variable){setVersionStatus('This server egg does not expose a supported Minecraft version setting.');versionControl.button.disabled=true;return;}
-  const current=String(variable.server_value??variable.default_value??'');
-  if(mcVersions.some(v=>v.id===current))versionControl.select.value=current;
-  setVersionStatus('Current setting: '+(current||'not set'));
- }catch(e){setVersionStatus('Could not read startup settings. Check your permissions.');versionControl.button.disabled=true;}
-}
-async function applyGameVersion(){
- const id=getServer(),selected=versionControl?.select.value;
- if(!id){setVersionStatus('Open a server console first.');return;}
- if(!selected){setVersionStatus('Choose a Minecraft version first.');return;}
- if(!confirm('Set Minecraft to '+selected+' and run the server egg reinstall script to apply it? Stop the server and make a backup first.'))return;
- const button=versionControl.button;button.disabled=true;button.textContent='Applying…';
- try{
-  const data=await panelRequest('/api/client/servers/'+encodeURIComponent(id)+'/startup');
-  const vars=data?.data?.attributes?.variables||[];
-  const variable=vars.find(v=>VERSION_KEYS.includes(String(v.env_variable||'').toUpperCase()));
-  if(!variable)throw new Error('No supported Minecraft version variable was found. Nothing was changed.');
-  if(variable.is_editable===false)throw new Error('The Minecraft version setting is locked by the server administrator.');
-  await panelRequest('/api/client/servers/'+encodeURIComponent(id)+'/startup/variable',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({key:variable.env_variable,value:selected})});
-  setVersionStatus('Version setting saved. Starting reinstall…');
-  await panelRequest('/api/client/servers/'+encodeURIComponent(id)+'/settings/reinstall',{method:'POST'});
-  setVersionStatus('Minecraft '+selected+' selected. The server reinstall has started. Wait for it to finish before starting the server.');
-  button.textContent='Started';
- }catch(e){setVersionStatus(e.message||'Could not change the game version. Check startup and reinstall permissions.');button.textContent='Change';}
- finally{button.disabled=false;}
-}
-
-function addTopNavLink(){
+function addServerTab(){
  const app=document.querySelector('#app');
- const logo=app?.querySelector('#logo');
- const headerRow=logo?.parentElement;
- let nav=headerRow?Array.from(headerRow.children).find(el=>el!==logo):null;
- if(!nav) nav=app?.querySelector('#app nav, #app header nav, #app [role="navigation"]');
- if(!nav||nav.querySelector('[data-falix-modrinth-link]'))return;
+ const serverMatch=location.pathname.match(/\\/server\\/([a-z0-9]+)(?:\\/|$)/i);
+ if(!app||!serverMatch)return;
+ const links=Array.from(app.querySelectorAll('a[href]'));
+ const consoleLink=links.find(a=>/\\/server\\/[^/]+$/.test(new URL(a.href,location.origin).pathname)&&a.textContent.trim().toLowerCase()==='console');
+ if(!consoleLink)return;
+ const bar=consoleLink.parentElement;
+ if(bar.querySelector('[data-falix-modrinth-tab]'))return;
  const link=document.createElement('a');
- link.href='/?modrinth=1';link.dataset.falixModrinthLink='1';link.textContent='Modrinth';
- link.style.cssText='display:inline-flex;align-items:center;justify-content:center;height:100%;padding:0 20px;margin:0 2px;color:#d1d5db;font-weight:600;text-decoration:none;white-space:nowrap;cursor:pointer;border-bottom:2px solid transparent';
- link.addEventListener('mouseenter',()=>{link.style.color='#fff';link.style.background='#000'});
- link.addEventListener('mouseleave',()=>{link.style.color='#d1d5db';link.style.background='transparent'});
- link.addEventListener('click',e=>{e.preventDefault();const url=new URL(location.href);url.searchParams.set('modrinth','1');history.pushState({falixModrinth:true},'',url.pathname+url.search+url.hash);open();});
- nav.insertBefore(link,nav.firstChild);
+ link.href=location.pathname+'?modrinth=1';
+ link.dataset.falixModrinthTab='1';
+ link.textContent='Modrinth';
+ link.className=consoleLink.className;
+ link.style.cssText=consoleLink.style.cssText;
+ link.style.cursor='pointer';
+ link.addEventListener('click',e=>{
+  e.preventDefault();
+  const url=new URL(location.href);url.searchParams.set('modrinth','1');
+  history.pushState({falixModrinth:true},'',url.pathname+url.search+url.hash);
+  open();
+ });
+ consoleLink.insertAdjacentElement('afterend',link);
+ if(routeOpen())link.classList.add('active');
 }
 function init(){
  document.body.appendChild(host);$('.launcher').hidden=true;
- addTopNavLink();
- addGameVersionControl();
+ addServerTab();
  $('.close').addEventListener('click',close);
  $('.shade').addEventListener('click',e=>{if(e.target===$('.shade'))close();});
  document.addEventListener('keydown',e=>{if(e.key==='Escape')close();});
  $('#search').addEventListener('click',searchMods);$('#query').addEventListener('keydown',e=>{if(e.key==='Enter')searchMods();});
  let path=location.pathname+location.search;
  const routeOpen=()=>new URLSearchParams(location.search).get('modrinth')==='1';
- new MutationObserver(()=>{addTopNavLink();addGameVersionControl();const next=location.pathname+location.search;if(next!==path){path=next;if(routeOpen())open();else close();}}).observe(document.documentElement,{childList:true,subtree:true});
+ new MutationObserver(()=>{addServerTab();const next=location.pathname+location.search;if(next!==path){path=next;if(routeOpen())open();else close();}}).observe(document.documentElement,{childList:true,subtree:true});
  window.addEventListener('popstate',()=>{if(routeOpen())open();else close();});
  if(routeOpen())open();
 }
