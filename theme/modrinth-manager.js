@@ -80,6 +80,120 @@ async function loadServers(){
  }catch(e){select.innerHTML='<option value="">Could not load servers</option>';message('Could not load your server list: '+e.message,'error');}
 }
 
+
+const MC_MANIFEST_URL='https://piston-meta.mojang.com/mc/game/version_manifest_v2.json';
+const MC_VERSION_KEYS=['MINECRAFT_VERSION','MC_VERSION','MINECRAFTVERSION'];
+let falixVersionList=[];
+let falixVersionControl=null;
+let falixVersionLoading=false;
+function versionStatus(text,type){
+ if(!falixVersionControl)return;
+ falixVersionControl.status.textContent=text||'';
+ falixVersionControl.status.dataset.type=type||'';
+ falixVersionControl.status.style.display=text?'block':'none';
+ falixVersionControl.status.style.color=type==='error'?'#ffb9c0':type==='good'?'#9ce8c4':'#91a4bc';
+}
+function addConsoleVersionControl(){
+ const commandInput=document.querySelector('#app input[placeholder="Type a command..."]');
+ if(!commandInput||!commandInput.parentElement)return;
+ const bar=commandInput.parentElement;
+ if(bar.querySelector('[data-falix-game-version]'))return;
+ const wrap=document.createElement('div');
+ wrap.dataset.falixGameVersion='1';
+ wrap.style.cssText='display:flex;align-items:center;gap:7px;flex:0 0 auto;margin-left:8px;padding-right:8px;max-width:48%';
+ const select=document.createElement('select');
+ select.setAttribute('aria-label','Minecraft game version');
+ select.style.cssText='width:132px;max-width:100%;height:36px;padding:0 8px;border:1px solid #30435d;border-radius:8px;background:#101e31;color:#e8eef8;font-size:12px';
+ select.innerHTML='<option value="">Game version</option>';
+ const button=document.createElement('button');
+ button.type='button';button.textContent='Change';
+ button.style.cssText='height:36px;padding:0 12px;border:0;border-radius:8px;background:#347ff0;color:white;font-size:12px;font-weight:700;cursor:pointer';
+ const status=document.createElement('div');
+ status.style.cssText='display:none;position:absolute;z-index:20;max-width:330px;margin-top:7px;padding:8px 10px;border:1px solid #30435d;border-radius:8px;background:#101e31;font-size:11px;line-height:1.45;white-space:normal';
+ wrap.style.position='relative';
+ wrap.append(select,button,status);
+ commandInput.insertAdjacentElement('afterend',wrap);
+ falixVersionControl={select,button,status};
+ button.addEventListener('click',applyConsoleGameVersion);
+ loadConsoleGameVersions();
+}
+async function loadConsoleGameVersions(){
+ if(!falixVersionControl||falixVersionLoading)return;
+ falixVersionLoading=true;
+ falixVersionControl.button.disabled=true;
+ falixVersionControl.button.textContent='Loading';
+ try{
+  const response=await fetch(MC_MANIFEST_URL,{credentials:'omit'});
+  if(!response.ok)throw new Error('Could not load the official Minecraft version list.');
+  const manifest=await response.json();
+  falixVersionList=(manifest.versions||[]).filter(v=>v.type==='release');
+  falixVersionControl.select.innerHTML='<option value="">Choose version…</option>'+falixVersionList.map(v=>'<option value="'+esc(v.id)+'">'+esc(v.id)+'</option>').join('');
+  await readConsoleGameVersion();
+ }catch(e){versionStatus(e.message,'error');}
+ finally{falixVersionLoading=false;if(falixVersionControl){falixVersionControl.button.disabled=false;falixVersionControl.button.textContent='Change';}}
+}
+async function getStartupVariables(serverId){
+ const result=await panelRequest('/api/client/servers/'+encodeURIComponent(serverId)+'/startup');
+ return (result?.data||[]).map(item=>item.attributes||item);
+}
+async function readConsoleGameVersion(){
+ const serverId=getServer();
+ if(!serverId||!falixVersionControl)return;
+ try{
+  const vars=await getStartupVariables(serverId);
+  const versionVar=vars.find(v=>MC_VERSION_KEYS.includes(String(v.env_variable||'').toUpperCase()));
+  if(!versionVar){
+   versionStatus('This egg does not expose a Minecraft version variable. The Panel administrator must add a user-viewable and editable MINECRAFT_VERSION variable and use it in the egg install script.','error');
+   falixVersionControl.button.disabled=true;
+   return;
+  }
+  if(versionVar.is_editable===false){
+   versionStatus('The Minecraft version is locked by this server egg. Ask the Panel administrator to make MINECRAFT_VERSION editable.','error');
+   falixVersionControl.button.disabled=true;
+   return;
+  }
+  const current=String(versionVar.server_value??versionVar.default_value??'');
+  if(falixVersionList.some(v=>v.id===current))falixVersionControl.select.value=current;
+  versionStatus('Current version: '+(current||'not set'));
+ }catch(e){versionStatus('Could not read this server’s startup settings: '+e.message,'error');falixVersionControl.button.disabled=true;}
+}
+async function applyConsoleGameVersion(){
+ const serverId=getServer();
+ const selected=falixVersionControl?.select.value;
+ if(!serverId){versionStatus('Open a server console first.','error');return;}
+ if(!selected){versionStatus('Choose a Minecraft version first.','error');return;}
+ if(!confirm('Change this server to Minecraft '+selected+'? The server must be stopped. The egg install script will download the selected server version.'))return;
+ const button=falixVersionControl.button;
+ button.disabled=true;button.textContent='Applying…';
+ try{
+  const server=await panelRequest('/api/client/servers/'+encodeURIComponent(serverId));
+  const state=server?.attributes?.status;
+  if(state&&state!=='offline')throw new Error('Stop the server first. Its current status is '+state+'.');
+  const vars=await getStartupVariables(serverId);
+  const versionVar=vars.find(v=>MC_VERSION_KEYS.includes(String(v.env_variable||'').toUpperCase()));
+  if(!versionVar)throw new Error('This egg has no MINECRAFT_VERSION variable. Ask the Panel administrator to update the egg first. No change was made.');
+  if(versionVar.is_editable===false)throw new Error('This egg does not allow users to change the Minecraft version. Ask the Panel administrator to enable it.');
+  await panelRequest('/api/client/servers/'+encodeURIComponent(serverId)+'/startup/variable',{
+   method:'PUT',headers:{'Content-Type':'application/json'},
+   body:JSON.stringify({key:versionVar.env_variable,value:selected})
+  });
+  const buildVar=vars.find(v=>String(v.env_variable||'').toUpperCase()==='BUILD_NUMBER');
+  if(buildVar&&buildVar.is_editable!==false){
+   await panelRequest('/api/client/servers/'+encodeURIComponent(serverId)+'/startup/variable',{
+    method:'PUT',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({key:buildVar.env_variable,value:'latest'})
+   });
+  }
+  versionStatus('Saved Minecraft '+selected+'. Starting the egg reinstall so it downloads the selected server files…');
+  await panelRequest('/api/client/servers/'+encodeURIComponent(serverId)+'/settings/reinstall',{method:'POST'});
+  versionStatus('Minecraft '+selected+' selected. Reinstall started. Wait until installation finishes, then start the server.','good');
+  button.textContent='Started';
+ }catch(e){
+  versionStatus(e.message||'Could not change the Minecraft version. Check startup and reinstall permissions.', 'error');
+  button.textContent='Change';
+ }finally{button.disabled=false;}
+}
+
 function addServerTab(){
  const app=document.querySelector('#app');
  const serverMatch=location.pathname.match(/\/server\/([a-z0-9]+)(?:\/|$)/i);
@@ -108,13 +222,14 @@ function addServerTab(){
 function init(){
  document.body.appendChild(host);$('.launcher').hidden=true;
  addServerTab();
+ addConsoleVersionControl();
  $('.close').addEventListener('click',close);
  $('.shade').addEventListener('click',e=>{if(e.target===$('.shade'))close();});
  document.addEventListener('keydown',e=>{if(e.key==='Escape')close();});
  $('#search').addEventListener('click',searchMods);$('#query').addEventListener('keydown',e=>{if(e.key==='Enter')searchMods();});
  let path=location.pathname+location.search;
  const routeOpen=()=>new URLSearchParams(location.search).get('modrinth')==='1';
- new MutationObserver(()=>{addServerTab();const next=location.pathname+location.search;if(next!==path){path=next;if(routeOpen())open();else close();}}).observe(document.documentElement,{childList:true,subtree:true});
+ new MutationObserver(()=>{addServerTab();addConsoleVersionControl();const next=location.pathname+location.search;if(next!==path){path=next;if(routeOpen())open();else close();}}).observe(document.documentElement,{childList:true,subtree:true});
  window.addEventListener('popstate',()=>{if(routeOpen())open();else close();});
  if(routeOpen())open();
 }
