@@ -82,6 +82,76 @@ async function loadServers(){
   select.dataset.loaded='yes';
  }catch(e){select.innerHTML='<option value="">Could not load servers</option>';message('Could not load your server list: '+e.message,'error');}
 }
+
+const MC_MANIFEST='https://piston-meta.mojang.com/mc/game/version_manifest_v2.json';
+const VERSION_KEYS=['MINECRAFT_VERSION','MC_VERSION','SERVER_VERSION','PAPER_VERSION','PURPUR_VERSION','VANILLA_VERSION'];
+let mcVersions=[], versionControl=null, versionLoading=false;
+function addGameVersionControl(){
+ const input=document.querySelector('#app input[placeholder="Type a command..."]');
+ if(!input||!input.parentElement)return;
+ const bar=input.parentElement;
+ if(bar.querySelector('[data-falix-version-control]'))return;
+ bar.style.display='flex';bar.style.alignItems='center';bar.style.gap='8px';bar.style.flexWrap='nowrap';
+ input.style.flex='1 1 auto';input.style.width='1px';input.style.minWidth='0';
+ const icon=Array.from(bar.children).find(x=>x!==input);
+ if(icon)icon.style.display='none';
+ const wrap=document.createElement('div');wrap.dataset.falixVersionControl='1';
+ wrap.style.cssText='display:flex;align-items:center;gap:7px;flex:0 0 auto;padding-right:8px;max-width:55%';
+ const select=document.createElement('select');select.setAttribute('aria-label','Minecraft game version');
+ select.style.cssText='max-width:145px;min-width:105px;height:36px;padding:0 8px;border:1px solid #30435d;border-radius:8px;background:#101e31;color:#e8eef8;font-size:12px';
+ select.innerHTML='<option value="">Game version</option>';
+ const button=document.createElement('button');button.type='button';button.textContent='Change';button.style.cssText='height:36px;padding:0 11px;border:0;border-radius:8px;background:#347ff0;color:white;font-size:12px;font-weight:700;cursor:pointer';
+ const status=document.createElement('span');status.style.cssText='display:none;max-width:190px;color:#91a4bc;font-size:11px;white-space:normal';
+ wrap.append(select,button,status);bar.appendChild(wrap);
+ versionControl={select,button,status};
+ button.addEventListener('click',applyGameVersion);
+ loadMinecraftVersions();
+}
+function setVersionStatus(text){if(!versionControl)return;versionControl.status.textContent=text;versionControl.status.style.display=text?'inline':'none';}
+async function loadMinecraftVersions(){
+ if(!versionControl||versionLoading)return;
+ versionLoading=true;versionControl.button.disabled=true;versionControl.button.textContent='Loading';
+ try{
+  const r=await fetch(MC_MANIFEST,{credentials:'omit'});if(!r.ok)throw new Error('Minecraft version list could not be loaded.');
+  const data=await r.json();mcVersions=(data.versions||[]).filter(v=>v.type==='release');
+  versionControl.select.innerHTML='<option value="">Choose version…</option>'+mcVersions.map(v=>'<option value="'+esc(v.id)+'">'+esc(v.id)+'</option>').join('');
+  await loadCurrentMinecraftVersion();
+ }catch(e){setVersionStatus(e.message);}
+ finally{versionLoading=false;if(versionControl){versionControl.button.disabled=false;versionControl.button.textContent='Change';}}
+}
+async function loadCurrentMinecraftVersion(){
+ const id=getServer();if(!id||!versionControl)return;
+ try{
+  const data=await panelRequest('/api/client/servers/'+encodeURIComponent(id)+'/startup');
+  const vars=data?.data?.attributes?.variables||[];
+  const variable=vars.find(v=>VERSION_KEYS.includes(String(v.env_variable||'').toUpperCase()));
+  if(!variable){setVersionStatus('This server egg does not expose a supported Minecraft version setting.');versionControl.button.disabled=true;return;}
+  const current=String(variable.server_value??variable.default_value??'');
+  if(mcVersions.some(v=>v.id===current))versionControl.select.value=current;
+  setVersionStatus('Current setting: '+(current||'not set'));
+ }catch(e){setVersionStatus('Could not read startup settings. Check your permissions.');versionControl.button.disabled=true;}
+}
+async function applyGameVersion(){
+ const id=getServer(),selected=versionControl?.select.value;
+ if(!id){setVersionStatus('Open a server console first.');return;}
+ if(!selected){setVersionStatus('Choose a Minecraft version first.');return;}
+ if(!confirm('Set Minecraft to '+selected+' and run the server egg reinstall script to apply it? Stop the server and make a backup first.'))return;
+ const button=versionControl.button;button.disabled=true;button.textContent='Applying…';
+ try{
+  const data=await panelRequest('/api/client/servers/'+encodeURIComponent(id)+'/startup');
+  const vars=data?.data?.attributes?.variables||[];
+  const variable=vars.find(v=>VERSION_KEYS.includes(String(v.env_variable||'').toUpperCase()));
+  if(!variable)throw new Error('No supported Minecraft version variable was found. Nothing was changed.');
+  if(variable.is_editable===false)throw new Error('The Minecraft version setting is locked by the server administrator.');
+  await panelRequest('/api/client/servers/'+encodeURIComponent(id)+'/startup/variable',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({key:variable.env_variable,value:selected})});
+  setVersionStatus('Version setting saved. Starting reinstall…');
+  await panelRequest('/api/client/servers/'+encodeURIComponent(id)+'/reinstall',{method:'POST'});
+  setVersionStatus('Minecraft '+selected+' selected. The server reinstall has started. Wait for it to finish before starting the server.');
+  button.textContent='Started';
+ }catch(e){setVersionStatus(e.message||'Could not change the game version. Check startup and reinstall permissions.');button.textContent='Change';}
+ finally{button.disabled=false;}
+}
+
 function addTopNavLink(){
  const app=document.querySelector('#app');
  const logo=app?.querySelector('#logo');
@@ -100,13 +170,14 @@ function addTopNavLink(){
 function init(){
  document.body.appendChild(host);$('.launcher').hidden=true;
  addTopNavLink();
+ addGameVersionControl();
  $('.close').addEventListener('click',close);
  $('.shade').addEventListener('click',e=>{if(e.target===$('.shade'))close();});
  document.addEventListener('keydown',e=>{if(e.key==='Escape')close();});
  $('#search').addEventListener('click',searchMods);$('#query').addEventListener('keydown',e=>{if(e.key==='Enter')searchMods();});
  let path=location.pathname+location.search;
  const routeOpen=()=>new URLSearchParams(location.search).get('modrinth')==='1';
- new MutationObserver(()=>{addTopNavLink();const next=location.pathname+location.search;if(next!==path){path=next;if(routeOpen())open();else close();}}).observe(document.documentElement,{childList:true,subtree:true});
+ new MutationObserver(()=>{addTopNavLink();addGameVersionControl();const next=location.pathname+location.search;if(next!==path){path=next;if(routeOpen())open();else close();}}).observe(document.documentElement,{childList:true,subtree:true});
  window.addEventListener('popstate',()=>{if(routeOpen())open();else close();});
  if(routeOpen())open();
 }
