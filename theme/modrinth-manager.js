@@ -82,10 +82,10 @@ async function loadServers(){
 
 function addServerTab(){
  const app=document.querySelector('#app');
- const serverMatch=location.pathname.match(/\\/server\\/([a-z0-9]+)(?:\\/|$)/i);
+ const serverMatch=location.pathname.match(/\/server\/([a-z0-9]+)(?:\/|$)/i);
  if(!app||!serverMatch)return;
  const links=Array.from(app.querySelectorAll('a[href]'));
- const consoleLink=links.find(a=>/\\/server\\/[^/]+$/.test(new URL(a.href,location.origin).pathname)&&a.textContent.trim().toLowerCase()==='console');
+ const consoleLink=links.find(a=>/\/server\/[^/]+$/.test(new URL(a.href,location.origin).pathname)&&a.textContent.trim().toLowerCase()==='console');
  if(!consoleLink)return;
  const bar=consoleLink.parentElement;
  if(bar.querySelector('[data-falix-modrinth-tab]'))return;
