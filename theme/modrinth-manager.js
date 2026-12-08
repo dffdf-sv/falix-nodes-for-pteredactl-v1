@@ -52,7 +52,7 @@ async function installSelected(){
  if(!v)return;
  const file=v.files.find(f=>f.primary&&f.filename?.toLowerCase().endsWith('.jar'))||v.files.find(f=>f.filename?.toLowerCase().endsWith('.jar'));
  if(!file||!file.filename?.toLowerCase().endsWith('.jar')){message('This release does not contain a JAR file.','error');return;}
- if(!/^https:\\/\\/cdn\\.modrinth\\.com\\//i.test(file.url)){message('Modrinth returned an unexpected download address. Installation stopped.','error');return;}
+ if(!/^https:\/\/cdn\.modrinth\.com\//i.test(file.url)){message('Modrinth returned an unexpected download address. Installation stopped.','error');return;}
  if(file.size&&file.size>MAX){message('This mod is larger than the 100 MB safety limit.','error');return;}
  const button=$('#install');button.disabled=true;button.textContent='Installing…';message('Checking server access and preparing /mods…');
  try{
