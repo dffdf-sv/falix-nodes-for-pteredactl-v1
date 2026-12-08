@@ -145,7 +145,7 @@ async function applyGameVersion(){
   if(variable.is_editable===false)throw new Error('The Minecraft version setting is locked by the server administrator.');
   await panelRequest('/api/client/servers/'+encodeURIComponent(id)+'/startup/variable',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({key:variable.env_variable,value:selected})});
   setVersionStatus('Version setting saved. Starting reinstall…');
-  await panelRequest('/api/client/servers/'+encodeURIComponent(id)+'/reinstall',{method:'POST'});
+  await panelRequest('/api/client/servers/'+encodeURIComponent(id)+'/settings/reinstall',{method:'POST'});
   setVersionStatus('Minecraft '+selected+' selected. The server reinstall has started. Wait for it to finish before starting the server.');
   button.textContent='Started';
  }catch(e){setVersionStatus(e.message||'Could not change the game version. Check startup and reinstall permissions.');button.textContent='Change';}
