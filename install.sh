@@ -218,21 +218,22 @@ path.write_text(content)
 PY
 
     python3 - "$wrapper" "$dns_script_url" <<'PY'
-import pathlib, re, sys
+import pathlib, sys
 path = pathlib.Path(sys.argv[1])
 content = path.read_text()
 marker = "<!-- Falix Subdomain Manager -->"
 script = '<script defer src="' + sys.argv[2] + '"></script>'
-pattern = re.compile(r'(?m)^[ \\t]*<!-- Falix Subdomain Manager -->[ \\t]*\\n[ \\t]*<script defer src="/themes/subdomain-manager\\.js[^"]*"></script>')
-old = re.compile(r'<script defer src="/themes/subdomain-manager\\.js[^"]*"></script>')
-if pattern.search(content):
-    content = pattern.sub(lambda _: "        " + marker + "\\n        " + script, content, count=1)
-elif old.search(content):
-    content = old.sub(lambda _: marker + "\\n        " + script, content, count=1)
+if marker in content:
+    lines = content.splitlines()
+    for i, line in enumerate(lines):
+        if marker in line and i + 1 < len(lines):
+            lines[i + 1] = "        " + script
+            break
+    content = "\n".join(lines) + "\n"
 else:
     if "</head>" not in content:
         raise SystemExit("Cannot safely install Subdomain Manager script in " + str(path))
-    content = content.replace("</head>", "        " + marker + "\\n        " + script + "\\n    </head>", 1)
+    content = content.replace("</head>", "        " + marker + "\n        " + script + "\n    </head>", 1)
 path.write_text(content)
 PY
 
