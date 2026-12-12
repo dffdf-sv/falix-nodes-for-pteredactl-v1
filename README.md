@@ -35,6 +35,23 @@ The client panel includes a dedicated **Modrinth** page linked in the top naviga
 
 The server must use a compatible Minecraft Java loader. Check each mod's requirements and dependencies on Modrinth. The manager does not restart servers automatically; restart after installing or updating mods. Back up the server before making changes. Review third-party mod files before installation.
 
+## Subdomain Manager (Dynu + ClouDNS)
+
+The client UI includes a **Subdomain Manager** launcher for root administrators. It supports Dynu API-key authentication and ClouDNS API-user/sub-user authentication. Administrators can save credentials, list DNS zones, view records, create A, AAAA, CNAME, TXT, MX and SRV records, and delete records.
+
+Provider credentials are encrypted with Laravel's APP_KEY and stored in `storage/app/private/falix-dns.enc` with restrictive file permissions. Credentials are never returned to the browser. Keep the panel's APP_KEY backed up and unchanged; changing it makes the stored credentials unreadable. Only Pterodactyl root administrators can access the DNS API endpoints.
+
+Setup:
+1. Install/update the theme using menu option **3**.
+2. Sign in to Pterodactyl as a root administrator and open **Subdomain Manager**.
+3. Create a Dynu API key in the Dynu account's API Credentials page, or create a ClouDNS API user/sub-user with DNS read/write access.
+4. Save the relevant credentials, choose a provider and zone, then create or remove DNS records.
+
+Dynu API documentation: https://www.dynu.com/en-US/Support/API  
+ClouDNS API documentation: https://www.cloudns.net/wiki/article/41/
+
+The manager edits DNS records inside existing zones; it does not register domains, change nameservers, or provision web-server virtual hosts, reverse proxies, firewall rules or TLS certificates. DNS changes can take time to propagate. Test changes carefully before using them for production services.
+
 ## Egg catalogue import
 
 Menu item **5** downloads and imports these official repositories:
