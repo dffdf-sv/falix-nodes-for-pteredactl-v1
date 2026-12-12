@@ -139,11 +139,11 @@ class FalixDnsController extends Controller
         try {
             if ($provider === 'dynu') {
                 $data = $this->dynu($this->credentials('dynu'), 'GET', '/dns');
-                return response()->json(['zones' => $data['domains'] ?? $data]);
+                return response()->json(['zones' => $this->providerZones('dynu')]);
             }
             if ($provider === 'cloudns') {
                 $data = $this->cloudns($this->credentials('cloudns'), 'list-zones', ['page' => 1, 'rows-per-page' => 100]);
-                return response()->json(['zones' => $data]);
+                return response()->json(['zones' => $this->providerZones('cloudns')]);
             }
             return response()->json(['message' => 'Unknown DNS provider.'], 422);
         } catch (\Throwable $e) { report($e); return response()->json(['message' => $e->getMessage()], 502); }
@@ -266,25 +266,25 @@ class FalixDnsController extends Controller
         }
 
         if (!is_array($items)) return [];
-        if (!array_is_list($items)) $items = array_values($items);
 
         $zones = [];
-        foreach ($items as $item) {
+        foreach ($items as $key => $item) {
             if (is_string($item)) {
                 $name = strtolower(rtrim(trim($item), '.'));
-                $id = $name;
+                $id = is_numeric($key) ? $name : (string) $key;
             } elseif (is_array($item)) {
-                $name = (string) ($item['name'] ?? $item['domain'] ?? $item['domain_name'] ?? $item['domain-name'] ?? $item['zone'] ?? '');
-                $id = (string) ($item['id'] ?? $item['dnsId'] ?? $item['domainId'] ?? $item['domain-id'] ?? $item['zoneId'] ?? $name);
+                $fallbackName = is_string($key) && str_contains($key, '.') ? $key : '';
+                $name = (string) ($item['name'] ?? $item['domain'] ?? $item['domain_name'] ?? $item['domain-name'] ?? $item['zone'] ?? $fallbackName);
+                $id = (string) ($item['id'] ?? $item['dnsId'] ?? $item['domainId'] ?? $item['domain-id'] ?? $item['zoneId'] ?? (is_numeric($key) ? $key : $name));
                 $name = strtolower(rtrim(trim($name), '.'));
             } else {
                 continue;
             }
 
-            if ($name !== '') $zones[] = ['id' => $id ?: $name, 'name' => $name];
+            if ($name !== '') $zones[$name] = ['id' => $id ?: $name, 'name' => $name];
         }
 
-        return $zones;
+        return array_values($zones);
     }
 
     private function providerRecords(string $provider, string $zoneId, string $zone): array
@@ -379,6 +379,7 @@ class FalixDnsController extends Controller
                     'fqdn' => $record['fqdn'],
                     'type' => $record['type'],
                     'value' => $record['value'],
+                    'port' => $record['port'] ?? null,
                     'ttl' => $record['ttl'],
                 ];
             }, $records, array_keys($records))),
@@ -507,6 +508,7 @@ class FalixDnsController extends Controller
                 'fqdn' => $host . '.' . $zone,
                 'type' => $type,
                 'value' => $data['value'],
+                'port' => $type === 'SRV' ? (int) $data['port'] : null,
                 'ttl' => $ttl,
                 'remote_id' => $remoteId,
             ];
