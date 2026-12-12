@@ -190,6 +190,91 @@ class FalixDnsController extends Controller
         } catch (\Throwable $e) { report($e); return response()->json(['message' => $e->getMessage()], 502); }
     }
 
+    private function cloudnsMasterBases(): array
+    {
+        $credentials = $this->credentials('cloudns');
+        $bases = [];
+
+        foreach ($this->providerZones('cloudns') as $zone) {
+            try {
+                // Zone info explicitly identifies master/slave and whether a zone
+                // is itself a Cloud Domain (child). Never offer a cloud child as
+                // another parent, which would create nested Cloud Domains.
+                $info = $this->cloudns($credentials, 'get-zone-info', [
+                    'domain-name' => $zone['name'],
+                ]);
+
+                $payloads = [$info];
+                foreach (['info', 'zone', 'data', 'result'] as $key) {
+                    if (isset($info[$key]) && is_array($info[$key])) {
+                        $payloads[] = $info[$key];
+                    }
+                }
+
+                $zoneType = '';
+                $masterFlag = null;
+                $cloudFlag = null;
+                $masterZone = '';
+
+                foreach ($payloads as $payload) {
+                    foreach (['type', 'zone-type', 'zone_type', 'zoneType', 'zone_type_name'] as $key) {
+                        if (isset($payload[$key]) && is_scalar($payload[$key])) {
+                            $zoneType = strtolower(trim((string) $payload[$key]));
+                            break 2;
+                        }
+                    }
+                }
+
+                foreach ($payloads as $payload) {
+                    foreach (['is-master', 'is_master', 'isMaster', 'master'] as $key) {
+                        if (array_key_exists($key, $payload) && is_scalar($payload[$key])) {
+                            $value = strtolower(trim((string) $payload[$key]));
+                            if (in_array($value, ['1', 'true', 'yes', 'on', 'master'], true)) $masterFlag = true;
+                            elseif (in_array($value, ['0', 'false', 'no', 'off', 'slave'], true)) $masterFlag = false;
+                            break 2;
+                        }
+                    }
+                }
+
+                foreach ($payloads as $payload) {
+                    foreach (['is-cloud-domain', 'is_cloud_domain', 'isCloudDomain', 'cloud-domain', 'cloud_domain', 'cloudDomain', 'is-cloud', 'is_cloud'] as $key) {
+                        if (array_key_exists($key, $payload) && is_scalar($payload[$key])) {
+                            $value = strtolower(trim((string) $payload[$key]));
+                            if (in_array($value, ['1', 'true', 'yes', 'on', 'cloud'], true)) $cloudFlag = true;
+                            elseif (in_array($value, ['0', 'false', 'no', 'off'], true)) $cloudFlag = false;
+                            break 2;
+                        }
+                    }
+                }
+
+                foreach ($payloads as $payload) {
+                    foreach (['master-domain', 'master_domain', 'masterDomain', 'master-zone', 'master_zone', 'masterZone', 'cloud-master'] as $key) {
+                        if (isset($payload[$key]) && is_scalar($payload[$key])) {
+                            $masterZone = strtolower(rtrim(trim((string) $payload[$key]), '.'));
+                            break 2;
+                        }
+                    }
+                }
+
+                if ($cloudFlag === true) continue;
+                if ($masterZone !== '' && $masterZone !== strtolower($zone['name'])) continue;
+                if ($masterFlag === false) continue;
+                if ($zoneType !== '' && !str_contains($zoneType, 'master')) continue;
+
+                // Fail closed: the zone-info API must positively identify a
+                // master zone; unknown response shapes must not appear as parents.
+                if ($masterFlag !== true && !str_contains($zoneType, 'master')) continue;
+
+                $bases[] = $zone;
+            } catch (\Throwable $e) {
+                // One uninspectable zone must not prevent the rest from loading.
+                report($e);
+            }
+        }
+
+        return $bases;
+    }
+
     /**
      * Return domains users can register beneath: Dynu's membership-filtered
      * suffixes, or the account's ClouDNS master zones.
@@ -200,7 +285,7 @@ class FalixDnsController extends Controller
             $data = $this->dynu($this->credentials('dynu'), 'GET', '/dns/toplevel');
             $items = $data['domains'] ?? $data['topLevelDomains'] ?? $data['top-level-domains'] ?? $data['toplevel'] ?? $data['data'] ?? $data;
         } elseif ($provider === 'cloudns') {
-            $items = $this->providerZones('cloudns');
+            return $this->cloudnsMasterBases();
         } else {
             throw new \InvalidArgumentException('Unknown DNS provider.');
         }
