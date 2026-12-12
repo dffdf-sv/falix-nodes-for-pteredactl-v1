@@ -7,7 +7,7 @@ REPO_RAW="https://raw.githubusercontent.com/dffdf-sv/falix-nodes-for-pteredactl-
 UPSTREAM_INSTALLER="https://pterodactyl-installer.se"
 DEFAULT_PANEL_DIR="/var/www/pterodactyl"
 THEME_ID="falix-inspired"
-THEME_VERSION="1.1.7"
+THEME_VERSION="1.1.8"
 
 RED='\033[31m'
 GREEN='\033[32m'
@@ -107,7 +107,7 @@ PY
 }
 
 install_theme() {
-    local wrapper admin assets css tmp_css tmp_js tmp_route tmp_controller link_url script_url api_routes controller_dir route_file controller_file
+    local wrapper admin assets css tmp_css tmp_js tmp_route tmp_controller tmp_dns_route tmp_dns_controller tmp_dns_js link_url script_url api_routes controller_dir route_file controller_file dns_route dns_controller
 
     [[ -f "$PANEL_DIR/artisan" ]] || fail "No Laravel artisan file found in $PANEL_DIR."
     [[ -f "$PANEL_DIR/.env" ]] || fail "No .env file found in $PANEL_DIR."
@@ -121,6 +121,8 @@ install_theme() {
     css="$assets/$THEME_ID.css"
     link_url="/themes/$THEME_ID.css?v=$THEME_VERSION"
     script_url="/themes/modrinth-manager.js?v=$THEME_VERSION"
+    dns_route="$PANEL_DIR/routes/falix-dns.php"
+    dns_controller="$controller_dir/FalixDnsController.php"
     # Pterodactyl v1 uses api-client.php / api-application.php rather than api.php.
     # Prefer the client route file because this manager uses the signed-in client session.
     if [[ -f "$PANEL_DIR/routes/api-client.php" ]]; then
@@ -143,6 +145,8 @@ install_theme() {
     [[ -f "$api_routes.falix-theme.bak" ]] || cp -a "$api_routes" "$api_routes.falix-theme.bak"
     if [[ -f "$route_file" && ! -f "$route_file.falix-theme.bak" ]]; then cp -a "$route_file" "$route_file.falix-theme.bak"; fi
     if [[ -f "$controller_file" && ! -f "$controller_file.falix-theme.bak" ]]; then cp -a "$controller_file" "$controller_file.falix-theme.bak"; fi
+    if [[ -f "$dns_route" && ! -f "$dns_route.falix-theme.bak" ]]; then cp -a "$dns_route" "$dns_route.falix-theme.bak"; fi
+    if [[ -f "$dns_controller" && ! -f "$dns_controller.falix-theme.bak" ]]; then cp -a "$dns_controller" "$dns_controller.falix-theme.bak"; fi
     if [[ -f "$css" && ! -f "$css.falix-theme.bak" ]]; then
         cp -a "$css" "$css.falix-theme.bak"
     fi
@@ -168,11 +172,26 @@ install_theme() {
     install -m 0644 "$tmp_controller" "$controller_file"
     rm -f "$tmp_controller"
 
+    tmp_dns_route="$(mktemp)"
+    download_file "$REPO_RAW/routes/falix-dns.php" "$tmp_dns_route"
+    install -m 0644 "$tmp_dns_route" "$dns_route"
+    rm -f "$tmp_dns_route"
+
+    tmp_dns_controller="$(mktemp)"
+    download_file "$REPO_RAW/app/Http/Controllers/Api/FalixDnsController.php" "$tmp_dns_controller"
+    install -m 0644 "$tmp_dns_controller" "$dns_controller"
+    rm -f "$tmp_dns_controller"
+
+    tmp_dns_js="$(mktemp)"
+    download_file "$REPO_RAW/theme/subdomain-manager.js" "$tmp_dns_js"
+    install -m 0644 "$tmp_dns_js" "$assets/subdomain-manager.js"
+    rm -f "$tmp_dns_js"
+
     python3 - "$api_routes" <<'PY'
 import pathlib, sys
 path = pathlib.Path(sys.argv[1])
 content = path.read_text()
-require = "require_once __DIR__ . '/falix-modrinth.php';"
+require = "require_once __DIR__ . '/falix-modrinth.php';\nrequire_once __DIR__ . '/falix-dns.php';"
 if require not in content:
     content = content.rstrip() + "\n\n// Falix Modrinth metadata proxy\n" + require + "\n"
 path.write_text(content)
@@ -229,8 +248,8 @@ PY
         set_app_name "$brand"
     fi
 
-    chown root:root "$css" "$assets/modrinth-manager.js"
-    chmod 0644 "$css" "$assets/modrinth-manager.js"
+    chown root:root "$css" "$assets/modrinth-manager.js" "$assets/subdomain-manager.js" "$dns_route" "$dns_controller"
+    chmod 0644 "$css" "$assets/modrinth-manager.js" "$assets/subdomain-manager.js" "$dns_route" "$dns_controller"
     cd "$PANEL_DIR"
     php artisan view:clear
     php artisan config:clear
@@ -283,7 +302,7 @@ PY
     else
         rm -f "$css"
     fi
-    rm -f "$assets/modrinth-manager.js"
+    rm -f "$assets/modrinth-manager.js" "$assets/subdomain-manager.js"
     if [[ -n "$api_routes" && -f "$api_routes.falix-theme.bak" ]]; then
         cp -a "$api_routes.falix-theme.bak" "$api_routes"
     fi
@@ -296,6 +315,16 @@ PY
         cp -a "$PANEL_DIR/app/Http/Controllers/Api/FalixModrinthController.php.falix-theme.bak" "$PANEL_DIR/app/Http/Controllers/Api/FalixModrinthController.php"
     else
         rm -f "$PANEL_DIR/app/Http/Controllers/Api/FalixModrinthController.php"
+    fi
+    if [[ -f "$PANEL_DIR/routes/falix-dns.php.falix-theme.bak" ]]; then
+        cp -a "$PANEL_DIR/routes/falix-dns.php.falix-theme.bak" "$PANEL_DIR/routes/falix-dns.php"
+    else
+        rm -f "$PANEL_DIR/routes/falix-dns.php"
+    fi
+    if [[ -f "$PANEL_DIR/app/Http/Controllers/Api/FalixDnsController.php.falix-theme.bak" ]]; then
+        cp -a "$PANEL_DIR/app/Http/Controllers/Api/FalixDnsController.php.falix-theme.bak" "$PANEL_DIR/app/Http/Controllers/Api/FalixDnsController.php"
+    else
+        rm -f "$PANEL_DIR/app/Http/Controllers/Api/FalixDnsController.php"
     fi
 
     cd "$PANEL_DIR"
