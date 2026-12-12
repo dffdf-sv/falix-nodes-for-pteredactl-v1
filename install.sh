@@ -283,6 +283,9 @@ PY
         storage_owner="www-data"
         storage_group="www-data"
     fi
+    install -d "$PANEL_DIR/storage/app"
+    chown "$storage_owner:$storage_group" "$PANEL_DIR/storage/app"
+    chmod 0750 "$PANEL_DIR/storage/app"
     install -d -o "$storage_owner" -g "$storage_group" -m 0750 "$PANEL_DIR/storage/app/private"
     if [[ -f "$PANEL_DIR/storage/app/private/falix-dns.enc" ]]; then
         chown "$storage_owner:$storage_group" "$PANEL_DIR/storage/app/private/falix-dns.enc"
