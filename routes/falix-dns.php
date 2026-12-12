@@ -1,7 +1,7 @@
 <?php
 
-use App\Http\\Controllers\\Api\\FalixDnsController;
-use Illuminate\Support\\Facades\\Route;
+use App\Http\Controllers\Api\FalixDnsController;
+use Illuminate\Support\Facades\Route;
 
 Route::prefix('falix/dns')->middleware('throttle:30,1')->group(function () {
     Route::get('/settings', [FalixDnsController::class, 'settings']);
