@@ -408,11 +408,11 @@ class FalixDnsController extends Controller
 
         $validHost = $type === 'SRV'
             ? (bool) preg_match('/^_[A-Za-z0-9-]{1,62}\._(?:tcp|udp|tls)$/i', $host)
-            : (bool) preg_match('/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/', $host);
+            : (bool) preg_match('/^(?=.{1,180}$)[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$/', $host);
         if (!$validHost) {
             return response()->json(['message' => $type === 'SRV'
                 ? 'Use an SRV host like _minecraft._tcp.'
-                : 'Use one subdomain label, such as play or survival.'], 422);
+                : 'Use valid subdomain parts, such as play, survival, or play.eu.'], 422);
         }
 
         if ($type === 'A' && filter_var($data['value'], FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) === false) {
