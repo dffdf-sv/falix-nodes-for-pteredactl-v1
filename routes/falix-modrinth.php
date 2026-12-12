@@ -1,6 +1,6 @@
 <?php
 
-use App\Http\Controllers\Api\FalixModrinthController;
+use Pterodactyl\Http\Controllers\Api\FalixModrinthController;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/falix/modrinth/search', [FalixModrinthController::class, 'search'])
