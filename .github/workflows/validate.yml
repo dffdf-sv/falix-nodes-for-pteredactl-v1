@@ -33,6 +33,12 @@ jobs:
         run: grep -F 'theme/$THEME_ID.css' install.sh
       - name: Verify installer downloads Modrinth manager
         run: grep -F 'theme/modrinth-manager.js' install.sh
+      - name: Verify installer downloads Networking page
+        run: grep -F 'theme/subdomain-manager.js' install.sh
+      - name: Verify installer places Networking script after panel app
+        run: grep -F 'Falix Subdomain Manager' install.sh
+      - name: Verify user Networking endpoints
+        run: grep -F 'network/servers' routes/falix-dns.php
       - name: Verify installer installs Modrinth proxy
         run: grep -F 'FalixModrinthController.php' install.sh
       - name: Verify installer invokes managed egg importer
