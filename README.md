@@ -50,7 +50,7 @@ The client panel includes a dedicated **Networking** page at `/networking`, link
 2. Sign in as a root administrator and visit **Networking → Subdomains & DNS**.
 3. Enter the Dynu API key and/or ClouDNS API credentials in **Administrator DNS settings**.
 4. Add the domains users may use to **Domains enabled for users**, separated by commas, then save.
-5. Users open **Networking → Subdomains & DNS**, choose one of the enabled domains and create records for their server.
+5. Users open **Networking → Subdomains & DNS**, choose one of the enabled domains and create records for their server. The address creator can also update the selected allocation's Pterodactyl IP Alias to the new hostname; deleting that managed address restores the previous alias, unless an administrator changed it in the meantime.
 
 Provider credentials and per-server record mappings are encrypted with Laravel's `APP_KEY` and stored in `storage/app/private/falix-dns.enc`. Credentials are not returned to the browser. Back up the panel's APP_KEY and keep it unchanged.
 
