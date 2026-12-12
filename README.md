@@ -35,22 +35,27 @@ The client panel includes a dedicated **Modrinth** page linked in the top naviga
 
 The server must use a compatible Minecraft Java loader. Check each mod's requirements and dependencies on Modrinth. The manager does not restart servers automatically; restart after installing or updating mods. Back up the server before making changes. Review third-party mod files before installation.
 
-## Subdomain Manager (Dynu + ClouDNS)
+## Networking panel
 
-The client UI includes a **Subdomain Manager** launcher for root administrators. It supports Dynu API-key authentication and ClouDNS API-user/sub-user authentication. Administrators can save credentials, list DNS zones, view records, create A, AAAA, CNAME and TXT records, and delete records.
+The client panel includes a dedicated **Networking** page at `/networking`, linked from the panel navigation for normal users. It provides a server-scoped networking workspace with:
+- **Subdomains & DNS:** self-service subdomain records using panel-configured Dynu or ClouDNS accounts. Supported types: A, AAAA, CNAME, TXT and SRV (including Minecraft service records). Users can only create/delete DNS records for their own server, on domains explicitly allowed by a root administrator.
+- **Bandwidth:** current network RX/TX counters reported by Wings. These counters reset when the server restarts; historical charts and traffic caps are not included.
+- **Reverse Proxy, SSL, Firewall, Port Management, FastDL, Server Splitting and Proxmox:** dedicated module pages explain the node-side or administrator integration needed before those features can be activated. They are not represented as active controls until the required infrastructure exists.
 
-Provider credentials are encrypted with Laravel's APP_KEY and stored in `storage/app/private/falix-dns.enc` with restrictive file permissions. Credentials are never returned to the browser. Keep the panel's APP_KEY backed up and unchanged; changing it makes the stored credentials unreadable. Only Pterodactyl root administrators can access the DNS API endpoints.
+### DNS provider setup
 
-Setup:
-1. Install/update the theme using menu option **3**.
-2. Sign in to Pterodactyl as a root administrator and open **Subdomain Manager**.
-3. Create a Dynu API key in the Dynu account's API Credentials page, or create a ClouDNS API user/sub-user with DNS read/write access.
-4. Save the relevant credentials, choose a provider and zone, then create or remove DNS records.
+1. Install/update the theme using installer menu option **3**.
+2. Sign in as a root administrator and visit **Networking → Subdomains & DNS**.
+3. Enter the Dynu API key and/or ClouDNS API credentials in **Administrator DNS settings**.
+4. Add the domains users may use to **Domains enabled for users**, separated by commas, then save.
+5. Users open **Networking → Subdomains & DNS**, choose one of the enabled domains and create records for their server.
+
+Provider credentials and per-server record mappings are encrypted with Laravel's `APP_KEY` and stored in `storage/app/private/falix-dns.enc`. Credentials are not returned to the browser. Back up the panel's APP_KEY and keep it unchanged.
 
 Dynu API documentation: https://www.dynu.com/en-US/Support/API  
 ClouDNS API documentation: https://www.cloudns.net/wiki/article/41/
 
-The manager edits DNS records inside existing zones; it does not register domains, change nameservers, or provision web-server virtual hosts, reverse proxies, firewall rules or TLS certificates. DNS changes can take time to propagate. Test changes carefully before using them for production services.
+This feature edits DNS records in existing zones. It does not register domains, change nameservers, configure Nginx/reverse proxies, install SSL certificates, or change node firewall rules. DNS changes may take time to propagate. Test on a non-production hostname first.
 
 ## Egg catalogue import
 
