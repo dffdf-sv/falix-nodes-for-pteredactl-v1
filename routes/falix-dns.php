@@ -14,6 +14,11 @@ Route::prefix('falix/dns')->middleware('throttle:30,1')->group(function () {
     // User-facing Networking page API. Server ownership is checked by the controller.
     Route::get('/network/servers', [FalixDnsController::class, 'networkServers']);
     Route::get('/network/zones', [FalixDnsController::class, 'networkZones']);
+    Route::get('/bases', [FalixDnsController::class, 'bases']);
+    Route::get('/network/bases', [FalixDnsController::class, 'networkBases']);
+    Route::get('/network/subdomains', [FalixDnsController::class, 'networkSubdomains']);
+    Route::post('/network/subdomains', [FalixDnsController::class, 'createNetworkSubdomain']);
+    Route::delete('/network/subdomains/{subdomainKey}', [FalixDnsController::class, 'deleteNetworkSubdomain']);
     Route::get('/network/records', [FalixDnsController::class, 'networkRecords']);
     Route::post('/network/records', [FalixDnsController::class, 'createNetworkRecord']);
     Route::delete('/network/records/{recordKey}', [FalixDnsController::class, 'deleteNetworkRecord']);

@@ -8,6 +8,7 @@ use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Http;
 use Pterodactyl\Models\Server;
+use Pterodactyl\Models\Allocation;
 
 class FalixDnsController extends Controller
 {
@@ -68,6 +69,7 @@ class FalixDnsController extends Controller
             'dynu' => ['configured' => !empty($config['dynu']['api_key'])],
             'cloudns' => ['configured' => !empty($config['cloudns']['auth_id']) && !empty($config['cloudns']['auth_password'])],
             'allowed_zones' => $config['allowed_zones'] ?? [],
+            'allowed_bases' => $config['allowed_bases'] ?? ['dynu' => [], 'cloudns' => []],
         ]);
     }
 
@@ -81,6 +83,11 @@ class FalixDnsController extends Controller
             'cloudns_auth_password' => 'nullable|string|max:500',
             'allowed_zones' => 'sometimes|array|max:50',
             'allowed_zones.*' => 'string|max:253',
+            'allowed_bases' => 'sometimes|array',
+            'allowed_bases.dynu' => 'sometimes|array|max:100',
+            'allowed_bases.dynu.*' => 'string|max:253',
+            'allowed_bases.cloudns' => 'sometimes|array|max:100',
+            'allowed_bases.cloudns.*' => 'string|max:253',
         ]);
         try {
             $config = $this->readConfig();
@@ -88,6 +95,12 @@ class FalixDnsController extends Controller
         if (!empty($data['cloudns_auth_id'])) $config['cloudns']['auth_id'] = $data['cloudns_auth_id'];
         if (!empty($data['cloudns_auth_type'])) $config['cloudns']['auth_type'] = $data['cloudns_auth_type'];
         if (!empty($data['cloudns_auth_password'])) $config['cloudns']['auth_password'] = $data['cloudns_auth_password'];
+        if (array_key_exists('allowed_bases', $data)) {
+            $config['allowed_bases'] = [
+                'dynu' => array_values(array_unique(array_map(static fn ($name) => strtolower(trim($name, ". \\t\\n\\r\\0\\x0B")), $data['allowed_bases']['dynu'] ?? []))),
+                'cloudns' => array_values(array_unique(array_map(static fn ($name) => strtolower(trim($name, ". \\t\\n\\r\\0\\x0B")), $data['allowed_bases']['cloudns'] ?? []))),
+            ];
+        }
         if (array_key_exists('allowed_zones', $data)) {
             $config['allowed_zones'] = array_values(array_unique(array_filter(array_map(
                 static fn ($zone) => strtolower(rtrim(trim($zone), '.')),
@@ -175,6 +188,61 @@ class FalixDnsController extends Controller
             }
             return response()->json(['message' => 'Unknown DNS provider.'], 422);
         } catch (\Throwable $e) { report($e); return response()->json(['message' => $e->getMessage()], 502); }
+    }
+
+    /**
+     * Return domains users can register beneath: Dynu's membership-filtered
+     * suffixes, or the account's ClouDNS master zones.
+     */
+    private function providerBases(string $provider): array
+    {
+        if ($provider === 'dynu') {
+            $data = $this->dynu($this->credentials('dynu'), 'GET', '/dns/toplevel');
+            $items = $data['domains'] ?? $data['topLevelDomains'] ?? $data['top-level-domains'] ?? $data['toplevel'] ?? $data['data'] ?? $data;
+        } elseif ($provider === 'cloudns') {
+            $items = $this->providerZones('cloudns');
+        } else {
+            throw new \InvalidArgumentException('Unknown DNS provider.');
+        }
+
+        if (!is_array($items)) return [];
+        if (!array_is_list($items)) $items = array_values($items);
+
+        $bases = [];
+        foreach ($items as $item) {
+            if (is_string($item)) {
+                $name = $item;
+                $id = $item;
+            } elseif (is_array($item)) {
+                $name = (string) ($item['name'] ?? $item['domain'] ?? $item['domainName'] ?? $item['domain_name'] ?? $item['topLevelDomain'] ?? $item['tld'] ?? $item['suffix'] ?? $item['value'] ?? '');
+                $id = (string) ($item['id'] ?? $item['zoneId'] ?? $item['zone_id'] ?? $item['domainId'] ?? $item['domain-id'] ?? $item['dnsId'] ?? $name);
+            } else {
+                continue;
+            }
+
+            $name = strtolower(trim(trim($name), '.'));
+            if ($name === '' || strlen($name) > 253
+                || !preg_match('/^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/', $name)) {
+                continue;
+            }
+            $bases[$name] = ['id' => $id ?: $name, 'name' => $name];
+        }
+
+        return array_values($bases);
+    }
+
+    public function bases(Request $request)
+    {
+        $this->admin($request);
+        $provider = $request->query('provider', 'dynu');
+        abort_unless(in_array($provider, ['dynu', 'cloudns'], true), 422, 'Unknown DNS provider.');
+
+        try {
+            return response()->json(['bases' => $this->providerBases($provider)]);
+        } catch (\Throwable $e) {
+            report($e);
+            return response()->json(['message' => $e->getMessage()], 502);
+        }
     }
 
     public function records(Request $request)
@@ -369,6 +437,273 @@ class FalixDnsController extends Controller
         }
 
         return null;
+    }
+
+    private function publicServerIp(Server $server, Allocation $allocation): string
+    {
+        $allocationIp = trim((string) $allocation->ip);
+        $publicFlags = FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE;
+        if (filter_var($allocationIp, FILTER_VALIDATE_IP, $publicFlags) !== false) {
+            return $allocationIp;
+        }
+
+        // Pterodactyl often allocates a private node IP. Resolve the node FQDN
+        // instead of publishing an unroutable private address in public DNS.
+        $nodeHost = trim((string) ($server->node->fqdn ?? ''));
+        if ($nodeHost !== '' && filter_var($nodeHost, FILTER_VALIDATE_IP, $publicFlags) !== false) {
+            return $nodeHost;
+        }
+        if ($nodeHost !== '') {
+            $answers = @dns_get_record($nodeHost, DNS_A | DNS_AAAA);
+            if (is_array($answers)) {
+                foreach ($answers as $answer) {
+                    $candidate = $answer['ip'] ?? $answer['ipv6'] ?? '';
+                    if ($candidate !== '' && filter_var($candidate, FILTER_VALIDATE_IP, $publicFlags) !== false) {
+                        return $candidate;
+                    }
+                }
+            }
+            $resolved = gethostbyname($nodeHost);
+            if ($resolved !== $nodeHost && filter_var($resolved, FILTER_VALIDATE_IP, $publicFlags) !== false) {
+                return $resolved;
+            }
+        }
+
+        throw new \RuntimeException('The selected allocation uses a private IP and the node hostname did not resolve to a public IP. Set the node FQDN to your public DNS name, or use a public allocation IP.');
+    }
+
+    public function networkBases(Request $request)
+    {
+        $provider = $request->query('provider', 'dynu');
+        abort_unless(in_array($provider, ['dynu', 'cloudns'], true), 422, 'Unknown DNS provider.');
+
+        try {
+            $config = $this->readConfig();
+            $allowed = array_map('strtolower', $config['allowed_bases'][$provider] ?? []);
+            if (empty($allowed)) {
+                return response()->json(['bases' => [], 'message' => 'No domain suffixes or ClouDNS master zones have been enabled by the panel administrator yet.']);
+            }
+
+            $bases = array_values(array_filter(
+                $this->providerBases($provider),
+                static fn ($base) => in_array($base['name'], $allowed, true)
+            ));
+            return response()->json(['bases' => $bases]);
+        } catch (\Throwable $e) {
+            report($e);
+            return response()->json(['message' => $e->getMessage()], 502);
+        }
+    }
+
+    public function networkSubdomains(Request $request)
+    {
+        $data = $request->validate(['server' => 'required|string|max:64']);
+        $server = $this->networkServer($request, $data['server']);
+        $domains = $this->readConfig()['server_subdomains'][$server->uuid] ?? [];
+
+        return response()->json([
+            'subdomains' => array_values(array_map(static function ($domain, $key) {
+                return [
+                    'key' => $key,
+                    'provider' => $domain['provider'],
+                    'base' => $domain['base'],
+                    'fqdn' => $domain['fqdn'],
+                    'ip' => $domain['ip'],
+                    'port' => $domain['port'],
+                    'srv_host' => $domain['srv_host'],
+                ];
+            }, $domains, array_keys($domains))),
+        ]);
+    }
+
+    public function createNetworkSubdomain(Request $request)
+    {
+        $data = $request->validate([
+            'server' => 'required|string|max:64',
+            'provider' => 'required|in:dynu,cloudns',
+            'base' => 'required|string|max:253',
+            'name' => 'required|string|max:63',
+            'allocation_id' => 'required|integer|min:1',
+            'srv_host' => ['required', 'string', 'max:80', 'regex:/^_[A-Za-z0-9-]{1,62}\._(?:tcp|udp)$/i'],
+        ]);
+
+        $server = $this->networkServer($request, $data['server']);
+        $provider = $data['provider'];
+        $base = strtolower(trim($data['base'], ". \t\n\r\0\x0B"));
+        $name = strtolower(trim($data['name']));
+        $srvHost = strtolower(trim($data['srv_host']));
+
+        abort_unless(preg_match('/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/', $name), 422, 'Enter one hostname label only, such as play or survival.');
+        abort_unless(preg_match('/^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/', $base), 422, 'Invalid provider domain suffix or master zone.');
+
+        $config = $this->readConfig();
+        $allowed = array_map('strtolower', $config['allowed_bases'][$provider] ?? []);
+        abort_unless(in_array($base, $allowed, true), 403, 'That provider suffix or master domain is not enabled by the panel administrator.');
+
+        try {
+            $availableBase = collect($this->providerBases($provider))->firstWhere('name', $base);
+            if (!$availableBase) {
+                return response()->json(['message' => 'That suffix/master domain is no longer available in the connected provider account. Refresh the domain list.'], 422);
+            }
+
+            $allocation = Allocation::query()
+                ->where('id', (int) $data['allocation_id'])
+                ->where('server_id', $server->id)
+                ->first();
+            abort_unless($allocation, 422, 'The selected allocation is not assigned to this server.');
+
+            $ip = $this->publicServerIp($server, $allocation);
+            $ipType = filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) !== false ? 'AAAA' : 'A';
+            $fqdn = $name . '.' . $base;
+            if (strlen($fqdn) > 253) {
+                return response()->json(['message' => 'The new hostname is too long. Choose a shorter name or suffix.'], 422);
+            }
+
+            foreach (($config['server_subdomains'] ?? []) as $domains) {
+                foreach ($domains as $existing) {
+                    if (($existing['provider'] ?? '') === $provider && strtolower($existing['fqdn'] ?? '') === $fqdn) {
+                        return response()->json(['message' => 'That provider hostname is already managed by this panel. Choose another name.'], 409);
+                    }
+                }
+            }
+
+            $ttl = 30;
+            $remoteId = null;
+            $cleanupProvider = null;
+            $cleanupFqdn = null;
+
+            try {
+                if ($provider === 'dynu') {
+                    $credentials = $this->credentials('dynu');
+                    $createBody = ['name' => $fqdn, 'ttl' => $ttl, 'ipv4' => $ipType === 'A', 'ipv6' => $ipType === 'AAAA'];
+                    if ($ipType === 'A') $createBody['ipv4Address'] = $ip;
+                    else $createBody['ipv6Address'] = $ip;
+
+                    $created = $this->dynu($credentials, 'POST', '/dns', $createBody);
+                    foreach (['id', 'dnsId', 'dns_id', 'serviceId', 'service_id'] as $field) {
+                        if (!empty($created[$field])) { $remoteId = (string) $created[$field]; break; }
+                    }
+                    foreach (['data', 'domain', 'dns', 'result'] as $nested) {
+                        if (!$remoteId && isset($created[$nested]) && is_array($created[$nested])) {
+                            foreach (['id', 'dnsId', 'dns_id', 'serviceId', 'service_id'] as $field) {
+                                if (!empty($created[$nested][$field])) { $remoteId = (string) $created[$nested][$field]; break 2; }
+                            }
+                        }
+                    }
+                    if (!$remoteId) {
+                        $createdServices = collect($this->providerZones('dynu'));
+                        $match = $createdServices->firstWhere('name', $fqdn);
+                        $remoteId = is_array($match) ? (string) ($match['id'] ?? '') : '';
+                    }
+                    if ($remoteId === '') {
+                        throw new \RuntimeException('Dynu created the hostname but did not return its DNS service ID, so the SRV record cannot be safely attached.');
+                    }
+
+                    $cleanupProvider = 'dynu';
+                    $cleanupFqdn = $fqdn;
+                    $this->dynu($credentials, 'POST', '/dns/' . rawurlencode($remoteId) . '/record', [
+                        'nodeName' => $srvHost,
+                        'recordType' => 'SRV',
+                        'ttl' => $ttl,
+                        'state' => true,
+                        'host' => $fqdn,
+                        'priority' => 0,
+                        'weight' => 5,
+                        'port' => (int) $allocation->port,
+                    ]);
+                } else {
+                    $credentials = $this->credentials('cloudns');
+                    $this->cloudns($credentials, 'add-cloud-domain', [
+                        'domain-name' => $base,
+                        'cloud-domain-name' => $fqdn,
+                    ]);
+                    $cleanupProvider = 'cloudns';
+                    $cleanupFqdn = $fqdn;
+
+                    [$rootResult, $ttl] = $this->cloudnsAddRecord($credentials, [
+                        'domain-name' => $fqdn,
+                        'host' => '@',
+                        'type' => $ipType,
+                        'record' => $ip,
+                    ], $ttl);
+                    [$srvResult, $ttl] = $this->cloudnsAddRecord($credentials, [
+                        'domain-name' => $fqdn,
+                        'host' => $srvHost,
+                        'type' => 'SRV',
+                        'record' => $fqdn,
+                        'priority' => 0,
+                        'weight' => 5,
+                        'port' => (int) $allocation->port,
+                    ], $ttl);
+                }
+            } catch (\Throwable $providerError) {
+                if ($cleanupProvider === 'dynu' && $remoteId) {
+                    try { $this->dynu($this->credentials('dynu'), 'DELETE', '/dns/' . rawurlencode($remoteId)); }
+                    catch (\Throwable $cleanupError) { report($cleanupError); }
+                } elseif ($cleanupProvider === 'cloudns' && $cleanupFqdn) {
+                    try { $this->cloudns($this->credentials('cloudns'), 'delete-cloud-domain', ['domain-name' => $cleanupFqdn]); }
+                    catch (\Throwable $cleanupError) { report($cleanupError); }
+                }
+                throw $providerError;
+            }
+
+            $key = substr(hash('sha256', $server->uuid . '|' . $provider . '|' . $fqdn), 0, 32);
+            $config['server_subdomains'][$server->uuid][$key] = [
+                'owner_id' => $server->owner_id,
+                'server_uuid' => $server->uuid,
+                'provider' => $provider,
+                'base' => $base,
+                'fqdn' => $fqdn,
+                'remote_id' => $remoteId,
+                'ip' => $ip,
+                'ip_type' => $ipType,
+                'port' => (int) $allocation->port,
+                'srv_host' => $srvHost,
+                'ttl' => $ttl,
+            ];
+            $this->writeConfig($config);
+
+            return response()->json([
+                'success' => true,
+                'fqdn' => $fqdn,
+                'provider' => $provider,
+                'ip' => $ip,
+                'port' => (int) $allocation->port,
+                'srv_host' => $srvHost,
+                'ttl' => $ttl,
+            ], 201);
+        } catch (\Throwable $e) {
+            report($e);
+            return response()->json(['message' => $e->getMessage()], 502);
+        }
+    }
+
+    public function deleteNetworkSubdomain(Request $request, string $subdomainKey)
+    {
+        $data = $request->validate(['server' => 'required|string|max:64']);
+        $server = $this->networkServer($request, $data['server']);
+        $config = $this->readConfig();
+        $domain = $config['server_subdomains'][$server->uuid][$subdomainKey] ?? null;
+
+        abort_unless($domain && (int) ($domain['owner_id'] ?? 0) === (int) $server->owner_id, 404, 'Managed subdomain not found.');
+
+        try {
+            if (($domain['provider'] ?? '') === 'dynu') {
+                abort_unless(!empty($domain['remote_id']), 409, 'The Dynu service ID is missing; refusing to guess which provider hostname to delete.');
+                $this->dynu($this->credentials('dynu'), 'DELETE', '/dns/' . rawurlencode($domain['remote_id']));
+            } else {
+                $this->cloudns($this->credentials('cloudns'), 'delete-cloud-domain', ['domain-name' => $domain['fqdn']]);
+            }
+
+            unset($config['server_subdomains'][$server->uuid][$subdomainKey]);
+            if (empty($config['server_subdomains'][$server->uuid])) unset($config['server_subdomains'][$server->uuid]);
+            $this->writeConfig($config);
+
+            return response()->json(['success' => true]);
+        } catch (\Throwable $e) {
+            report($e);
+            return response()->json(['message' => $e->getMessage()], 502);
+        }
     }
 
     public function networkZones(Request $request)
