@@ -18,11 +18,15 @@ jobs:
         run: bash -n install.sh
       - name: Check Modrinth manager JavaScript syntax
         run: node --check theme/modrinth-manager.js
+      - name: Check Networking page JavaScript syntax
+        run: node --check theme/subdomain-manager.js
       - name: Check PHP syntax
         run: |
           php -l scripts/manage-eggs.php
           php -l routes/falix-modrinth.php
           php -l app/Http/Controllers/Api/FalixModrinthController.php
+          php -l routes/falix-dns.php
+          php -l app/Http/Controllers/Api/FalixDnsController.php
       - name: Check theme asset
         run: test -s theme/falix-inspired.css
       - name: Verify installer references its theme
