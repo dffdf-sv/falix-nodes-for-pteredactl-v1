@@ -7,7 +7,7 @@ REPO_RAW="https://raw.githubusercontent.com/dffdf-sv/falix-nodes-for-pteredactl-
 UPSTREAM_INSTALLER="https://pterodactyl-installer.se"
 DEFAULT_PANEL_DIR="/var/www/pterodactyl"
 THEME_ID="falix-inspired"
-THEME_VERSION="1.3.5"
+THEME_VERSION="1.3.6"
 
 RED='\033[31m'
 GREEN='\033[32m'
@@ -272,6 +272,21 @@ PY
         brand_length="$(printf '%s' "$brand" | wc -m)"
         [[ "$brand_length" -le 40 ]] || fail "Panel display name must be 40 characters or fewer."
         set_app_name "$brand"
+    fi
+
+    # The encrypted DNS settings are written by PHP-FPM. Match the owner
+    # of Pterodactyl's existing storage directory, not the root installer.
+    [[ -d "$PANEL_DIR/storage" ]] || fail "Pterodactyl storage directory was not found."
+    storage_owner="$(stat -c '%U' "$PANEL_DIR/storage")"
+    storage_group="$(stat -c '%G' "$PANEL_DIR/storage")"
+    if [[ "$storage_owner" == "root" ]] && id www-data >/dev/null 2>&1; then
+        storage_owner="www-data"
+        storage_group="www-data"
+    fi
+    install -d -o "$storage_owner" -g "$storage_group" -m 0750 "$PANEL_DIR/storage/app/private"
+    if [[ -f "$PANEL_DIR/storage/app/private/falix-dns.enc" ]]; then
+        chown "$storage_owner:$storage_group" "$PANEL_DIR/storage/app/private/falix-dns.enc"
+        chmod 0600 "$PANEL_DIR/storage/app/private/falix-dns.enc"
     fi
 
     grep -Fq "$dns_script_url" "$wrapper" || fail "Networking page script was not added to the panel wrapper."
