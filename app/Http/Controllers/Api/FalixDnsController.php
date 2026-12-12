@@ -35,7 +35,7 @@ class FalixDnsController extends Controller
         $directory = dirname($path);
 
         if (!is_dir($directory) && !@mkdir($directory, 0750, true) && !is_dir($directory)) {
-            throw new \\RuntimeException('Cannot create the private DNS settings folder. Check ownership of storage/app.');
+            throw new \RuntimeException('Cannot create the private DNS settings folder. Check ownership of storage/app.');
         }
 
         $encrypted = Crypt::encryptString(json_encode($config, JSON_THROW_ON_ERROR));
@@ -44,12 +44,12 @@ class FalixDnsController extends Controller
         try {
             $written = @file_put_contents($temporary, $encrypted, LOCK_EX);
             if ($written === false || $written !== strlen($encrypted)) {
-                throw new \\RuntimeException('Cannot write encrypted DNS settings. The PHP web-server user needs write access to storage/app/private.');
+                throw new \RuntimeException('Cannot write encrypted DNS settings. The PHP web-server user needs write access to storage/app/private.');
             }
 
             @chmod($temporary, 0600);
             if (!@rename($temporary, $path)) {
-                throw new \\RuntimeException('Cannot replace encrypted DNS settings. Check ownership and permissions of storage/app/private/falix-dns.enc.');
+                throw new \RuntimeException('Cannot replace encrypted DNS settings. Check ownership and permissions of storage/app/private/falix-dns.enc.');
             }
 
             @chmod($path, 0600);
@@ -96,7 +96,7 @@ class FalixDnsController extends Controller
         }
         $this->writeConfig($config);
         return response()->json(['success' => true, 'dynu_configured' => !empty($config['dynu']['api_key']), 'cloudns_configured' => !empty($config['cloudns']['auth_id']) && !empty($config['cloudns']['auth_password'])]);
-        } catch (\\Throwable $e) {
+        } catch (\Throwable $e) {
             report($e);
             return response()->json(['message' => 'Could not save DNS settings. Check that the PHP web-server user can write to storage/app/private and that APP_KEY is unchanged.'], 500);
         }
