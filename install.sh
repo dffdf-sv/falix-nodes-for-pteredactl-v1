@@ -7,7 +7,7 @@ REPO_RAW="https://raw.githubusercontent.com/dffdf-sv/falix-nodes-for-pteredactl-
 UPSTREAM_INSTALLER="https://pterodactyl-installer.se"
 DEFAULT_PANEL_DIR="/var/www/pterodactyl"
 THEME_ID="falix-inspired"
-THEME_VERSION="1.3.3"
+THEME_VERSION="1.3.4"
 
 RED='\033[31m'
 GREEN='\033[32m'
@@ -218,24 +218,39 @@ path.write_text(content)
 PY
 
     python3 - "$wrapper" "$dns_script_url" <<'PY'
-import pathlib, sys
+import pathlib, re, sys
 path = pathlib.Path(sys.argv[1])
 content = path.read_text()
 marker = "<!-- Falix Subdomain Manager -->"
-script = '<script defer src="' + sys.argv[2] + '"></script>'
-if marker in content:
-    lines = content.splitlines()
-    for i, line in enumerate(lines):
-        if marker in line and i + 1 < len(lines):
-            lines[i + 1] = "        " + script
-            break
-    content = "\n".join(lines) + "\n"
+script = '<script src="' + sys.argv[2] + '"></script>'
+
+# Remove any previous copy from the head so this page script runs after
+# Pterodactyl's main.js has mounted the React navigation.
+content = re.sub(
+    r'(?m)^[ \\t]*<!-- Falix Subdomain Manager -->[ \\t]*\\n[ \\t]*<script(?: defer)? src="/themes/subdomain-manager\\.js[^"]*"></script>[ \\t]*\\n?',
+    "",
+    content,
+)
+content = re.sub(
+    r'<script(?: defer)? src="/themes/subdomain-manager\\.js[^"]*"></script>',
+    "",
+    content,
+)
+if "</body>" not in content:
+    raise SystemExit("Cannot safely install Networking page script in " + str(path))
+if marker not in content:
+    content = content.replace("</body>", "    " + marker + "\\n    " + script + "\\n</body>", 1)
 else:
-    if "</head>" not in content:
-        raise SystemExit("Cannot safely install Subdomain Manager script in " + str(path))
-    content = content.replace("</head>", "        " + marker + "\n        " + script + "\n    </head>", 1)
+    # A stale marker without its script is repaired on every update.
+    content = re.sub(
+        r'(?m)^[ \\t]*<!-- Falix Subdomain Manager -->[ \\t]*$',
+        marker + "\\n    " + script,
+        content,
+        count=1,
+    )
 path.write_text(content)
 PY
+
 
     python3 - "$wrapper" "$admin" "$link_url" <<'PY'
 import pathlib, re, sys
@@ -268,6 +283,9 @@ PY
         [[ "$brand_length" -le 40 ]] || fail "Panel display name must be 40 characters or fewer."
         set_app_name "$brand"
     fi
+
+    grep -Fq "$dns_script_url" "$wrapper" || fail "Networking page script was not added to the panel wrapper."
+    test -s "$assets/subdomain-manager.js" || fail "Networking page script is missing from public/themes."
 
     chown root:root "$css" "$assets/modrinth-manager.js" "$assets/subdomain-manager.js" "$dns_route" "$dns_controller"
     chmod 0644 "$css" "$assets/modrinth-manager.js" "$assets/subdomain-manager.js" "$dns_route" "$dns_controller"
