@@ -8,7 +8,6 @@ use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Http;
 use Pterodactyl\Models\Server;
-use Pterodactyl\Models\Allocation;
 
 class FalixDnsController extends Controller
 {
@@ -419,8 +418,6 @@ class FalixDnsController extends Controller
     {
         $data = $request->validate([
             'server' => 'required|string|max:64',
-            'allocation_id' => 'nullable|integer|min:1',
-            'set_allocation_alias' => 'sometimes|boolean',
             'provider' => 'required|in:dynu,cloudns',
             'zone' => 'required|string|max:253',
             'host' => 'required|string|max:100',
@@ -461,7 +458,6 @@ class FalixDnsController extends Controller
         $allowed = array_map('strtolower', $config['allowed_zones'] ?? []);
         abort_unless(in_array($zone, $allowed, true), 403, 'This domain is not enabled for user subdomains.');
 
-        $aliasRollback = null;
         try {
             $zoneInfo = collect($this->providerZones($provider))->firstWhere('name', $zone);
             if (!$zoneInfo) return response()->json(['message' => 'That domain is not available from the configured DNS provider.'], 422);
@@ -543,49 +539,10 @@ class FalixDnsController extends Controller
                 'ttl' => $ttl,
                 'remote_id' => $remoteId,
             ];
-            $aliasUpdated = false;
-            $aliasWarning = null;
-            if (($data['set_allocation_alias'] ?? false) && in_array($type, ['A', 'AAAA'], true)) {
-                if (empty($data['allocation_id'])) {
-                    $aliasWarning = 'The DNS address was created, but no allocation was supplied for the IP Alias update.';
-                } else {
-                    $allocation = Allocation::query()
-                        ->where('id', (int) $data['allocation_id'])
-                        ->where('server_id', $server->id)
-                        ->first();
-
-                    if (!$allocation) {
-                        $aliasWarning = 'The DNS address was created, but the selected allocation is not assigned to this server. The IP Alias was not changed.';
-                    } else {
-                        $allocationKey = (string) $allocation->id;
-                        $fqdn = $host . '.' . $zone;
-                        $previousAlias = $allocation->ip_alias;
-                        $aliasState = $config['allocation_aliases'][$allocationKey] ?? null;
-                        $originalAlias = is_array($aliasState)
-                            && ($aliasState['server_uuid'] ?? null) === $server->uuid
-                            && ($aliasState['current_alias'] ?? null) === $previousAlias
-                                ? ($aliasState['original_alias'] ?? null)
-                                : $previousAlias;
-
-                        $allocation->forceFill(['ip_alias' => $fqdn])->save();
-                        $aliasRollback = ['allocation' => $allocation, 'alias' => $previousAlias];
-                        $config['allocation_aliases'][$allocationKey] = [
-                            'server_uuid' => $server->uuid,
-                            'original_alias' => $originalAlias,
-                            'current_alias' => $fqdn,
-                            'record_key' => $key,
-                        ];
-                        $config['server_records'][$server->uuid][$key]['allocation_id'] = $allocation->id;
-                        $config['server_records'][$server->uuid][$key]['allocation_alias'] = $fqdn;
-                        $aliasUpdated = true;
-                    }
-                }
-            }
-
             $this->writeConfig($config);
             $aliasRollback = null;
 
-            return response()->json(['success' => true, 'alias_updated' => $aliasUpdated, 'alias_warning' => $aliasWarning, 'record' => [
+            return response()->json(['success' => true, 'record' => [
                 'key' => $key,
                 'fqdn' => $host . '.' . $zone,
                 'type' => $type,
@@ -593,13 +550,6 @@ class FalixDnsController extends Controller
                 'ttl' => $ttl,
             ]], 201);
         } catch (\Throwable $e) {
-            if (is_array($aliasRollback ?? null) && isset($aliasRollback['allocation'])) {
-                try {
-                    $aliasRollback['allocation']->forceFill(['ip_alias' => $aliasRollback['alias']])->save();
-                } catch (\Throwable $rollbackError) {
-                    report($rollbackError);
-                }
-            }
             report($e);
             return response()->json(['message' => $e->getMessage()], 502);
         }
@@ -623,23 +573,6 @@ class FalixDnsController extends Controller
                     'domain-name' => $record['zone'],
                     'record-id' => $record['remote_id'],
                 ]);
-            }
-
-            if (!empty($record['allocation_id'])) {
-                $allocationKey = (string) $record['allocation_id'];
-                $aliasState = $config['allocation_aliases'][$allocationKey] ?? null;
-                if (is_array($aliasState)
-                    && ($aliasState['server_uuid'] ?? null) === $server->uuid
-                    && ($aliasState['record_key'] ?? null) === $recordKey) {
-                    $allocation = Allocation::query()
-                        ->where('id', (int) $record['allocation_id'])
-                        ->where('server_id', $server->id)
-                        ->first();
-                    if ($allocation && (string) ($allocation->ip_alias ?? '') === (string) ($aliasState['current_alias'] ?? '')) {
-                        $allocation->forceFill(['ip_alias' => $aliasState['original_alias'] ?? null])->save();
-                    }
-                    unset($config['allocation_aliases'][$allocationKey]);
-                }
             }
 
             unset($config['server_records'][$server->uuid][$recordKey]);
