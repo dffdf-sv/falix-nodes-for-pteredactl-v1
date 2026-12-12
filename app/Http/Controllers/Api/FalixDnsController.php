@@ -137,9 +137,9 @@ class FalixDnsController extends Controller
         try {
             if ($data['provider'] === 'dynu') {
                 $id = $data['zone_id'] ?: $data['zone'];
-                $body = ['domain_name'=>$data['zone'],'node_name'=>$data['host']==='@'?'':$data['host'],'record_type'=>$data['type'],'ttl'=>$data['ttl'] ?? 1800,'state'=>true];
-                if ($data['type']==='A') $body['ipv4_address']=$data['value'];
-                elseif ($data['type']==='AAAA') $body['ipv6_address']=$data['value'];
+                $body = ['domainName'=>$data['zone'],'nodeName'=>$data['host']==='@'?'':$data['host'],'recordType'=>$data['type'],'ttl'=>$data['ttl'] ?? 1800,'state'=>true];
+                if ($data['type']==='A') $body['ipv4Address']=$data['value'];
+                elseif ($data['type']==='AAAA') $body['ipv6Address']=$data['value'];
                 elseif ($data['type']==='CNAME') $body['hostname']=$data['value'];
                 elseif ($data['type']==='TXT') $body['text']=$data['value'];
                 else $body['text']=$data['value'];
