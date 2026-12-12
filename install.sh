@@ -7,7 +7,7 @@ REPO_RAW="https://raw.githubusercontent.com/dffdf-sv/falix-nodes-for-pteredactl-
 UPSTREAM_INSTALLER="https://pterodactyl-installer.se"
 DEFAULT_PANEL_DIR="/var/www/pterodactyl"
 THEME_ID="falix-inspired"
-THEME_VERSION="1.3.6"
+THEME_VERSION="1.3.7"
 
 RED='\033[31m'
 GREEN='\033[32m'
@@ -298,6 +298,8 @@ PY
     chown root:root "$css" "$assets/modrinth-manager.js" "$assets/subdomain-manager.js" "$dns_route" "$dns_controller"
     chmod 0644 "$css" "$assets/modrinth-manager.js" "$assets/subdomain-manager.js" "$dns_route" "$dns_controller"
     cd "$PANEL_DIR"
+    command -v composer >/dev/null 2>&1 || fail "Composer CLI is required to register the Networking and Modrinth API controllers."
+    composer dump-autoload --no-interaction --optimize
     php artisan view:clear
     php artisan config:clear
     php artisan cache:clear || true
