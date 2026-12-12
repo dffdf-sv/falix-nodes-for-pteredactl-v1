@@ -37,7 +37,7 @@ The server must use a compatible Minecraft Java loader. Check each mod's require
 
 ## Subdomain Manager (Dynu + ClouDNS)
 
-The client UI includes a **Subdomain Manager** launcher for root administrators. It supports Dynu API-key authentication and ClouDNS API-user/sub-user authentication. Administrators can save credentials, list DNS zones, view records, create A, AAAA, CNAME, TXT, MX and SRV records, and delete records.
+The client UI includes a **Subdomain Manager** launcher for root administrators. It supports Dynu API-key authentication and ClouDNS API-user/sub-user authentication. Administrators can save credentials, list DNS zones, view records, create A, AAAA, CNAME and TXT records, and delete records.
 
 Provider credentials are encrypted with Laravel's APP_KEY and stored in `storage/app/private/falix-dns.enc` with restrictive file permissions. Credentials are never returned to the browser. Keep the panel's APP_KEY backed up and unchanged; changing it makes the stored credentials unreadable. Only Pterodactyl root administrators can access the DNS API endpoints.
 
