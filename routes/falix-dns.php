@@ -1,0 +1,13 @@
+<?php
+
+use App\\Http\\Controllers\\Api\\FalixDnsController;
+use Illuminate\\Support\\Facades\\Route;
+
+Route::prefix('falix/dns')->middleware('throttle:30,1')->group(function () {
+    Route::get('/settings', [FalixDnsController::class, 'settings']);
+    Route::post('/settings', [FalixDnsController::class, 'saveSettings']);
+    Route::get('/zones', [FalixDnsController::class, 'zones']);
+    Route::post('/records', [FalixDnsController::class, 'createRecord']);
+    Route::get('/records', [FalixDnsController::class, 'records']);
+    Route::delete('/records/{record}', [FalixDnsController::class, 'deleteRecord']);
+});
