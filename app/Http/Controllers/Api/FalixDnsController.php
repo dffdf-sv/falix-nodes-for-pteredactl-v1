@@ -31,9 +31,33 @@ class FalixDnsController extends Controller
 
     private function writeConfig(array $config): void
     {
-        File::ensureDirectoryExists(dirname($this->configPath()));
-        file_put_contents($this->configPath(), Crypt::encryptString(json_encode($config, JSON_THROW_ON_ERROR)), LOCK_EX);
-        @chmod($this->configPath(), 0600);
+        $path = $this->configPath();
+        $directory = dirname($path);
+
+        if (!is_dir($directory) && !@mkdir($directory, 0750, true) && !is_dir($directory)) {
+            throw new \\RuntimeException('Cannot create the private DNS settings folder. Check ownership of storage/app.');
+        }
+
+        $encrypted = Crypt::encryptString(json_encode($config, JSON_THROW_ON_ERROR));
+        $temporary = $path . '.tmp.' . bin2hex(random_bytes(6));
+
+        try {
+            $written = @file_put_contents($temporary, $encrypted, LOCK_EX);
+            if ($written === false || $written !== strlen($encrypted)) {
+                throw new \\RuntimeException('Cannot write encrypted DNS settings. The PHP web-server user needs write access to storage/app/private.');
+            }
+
+            @chmod($temporary, 0600);
+            if (!@rename($temporary, $path)) {
+                throw new \\RuntimeException('Cannot replace encrypted DNS settings. Check ownership and permissions of storage/app/private/falix-dns.enc.');
+            }
+
+            @chmod($path, 0600);
+        } finally {
+            if (is_file($temporary)) {
+                @unlink($temporary);
+            }
+        }
     }
 
     public function settings(Request $request)
@@ -58,7 +82,8 @@ class FalixDnsController extends Controller
             'allowed_zones' => 'sometimes|array|max:50',
             'allowed_zones.*' => 'string|max:253',
         ]);
-        $config = $this->readConfig();
+        try {
+            $config = $this->readConfig();
         if (array_key_exists('dynu_api_key', $data) && $data['dynu_api_key'] !== null && $data['dynu_api_key'] !== '') $config['dynu']['api_key'] = $data['dynu_api_key'];
         if (!empty($data['cloudns_auth_id'])) $config['cloudns']['auth_id'] = $data['cloudns_auth_id'];
         if (!empty($data['cloudns_auth_type'])) $config['cloudns']['auth_type'] = $data['cloudns_auth_type'];
@@ -71,6 +96,10 @@ class FalixDnsController extends Controller
         }
         $this->writeConfig($config);
         return response()->json(['success' => true, 'dynu_configured' => !empty($config['dynu']['api_key']), 'cloudns_configured' => !empty($config['cloudns']['auth_id']) && !empty($config['cloudns']['auth_password'])]);
+        } catch (\\Throwable $e) {
+            report($e);
+            return response()->json(['message' => 'Could not save DNS settings. Check that the PHP web-server user can write to storage/app/private and that APP_KEY is unchanged.'], 500);
+        }
     }
 
     private function credentials(string $provider): array
