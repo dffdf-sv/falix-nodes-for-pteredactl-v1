@@ -7,6 +7,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Http;
+use Pterodactyl\Models\Server;
 
 class FalixDnsController extends Controller
 {
@@ -42,6 +43,7 @@ class FalixDnsController extends Controller
         return response()->json([
             'dynu' => ['configured' => !empty($config['dynu']['api_key'])],
             'cloudns' => ['configured' => !empty($config['cloudns']['auth_id']) && !empty($config['cloudns']['auth_password'])],
+            'allowed_zones' => $config['allowed_zones'] ?? [],
         ]);
     }
 
@@ -53,12 +55,20 @@ class FalixDnsController extends Controller
             'cloudns_auth_id' => 'nullable|string|max:100',
             'cloudns_auth_type' => 'nullable|in:auth-id,sub-auth-id',
             'cloudns_auth_password' => 'nullable|string|max:500',
+            'allowed_zones' => 'sometimes|array|max:50',
+            'allowed_zones.*' => 'string|max:253',
         ]);
         $config = $this->readConfig();
         if (array_key_exists('dynu_api_key', $data) && $data['dynu_api_key'] !== null && $data['dynu_api_key'] !== '') $config['dynu']['api_key'] = $data['dynu_api_key'];
         if (!empty($data['cloudns_auth_id'])) $config['cloudns']['auth_id'] = $data['cloudns_auth_id'];
         if (!empty($data['cloudns_auth_type'])) $config['cloudns']['auth_type'] = $data['cloudns_auth_type'];
         if (!empty($data['cloudns_auth_password'])) $config['cloudns']['auth_password'] = $data['cloudns_auth_password'];
+        if (array_key_exists('allowed_zones', $data)) {
+            $config['allowed_zones'] = array_values(array_unique(array_filter(array_map(
+                static fn ($zone) => strtolower(rtrim(trim($zone), '.')),
+                $data['allowed_zones']
+            ))));
+        }
         $this->writeConfig($config);
         return response()->json(['success' => true, 'dynu_configured' => !empty($config['dynu']['api_key']), 'cloudns_configured' => !empty($config['cloudns']['auth_id']) && !empty($config['cloudns']['auth_password'])]);
     }
@@ -169,4 +179,346 @@ class FalixDnsController extends Controller
             return response()->json(['success'=>true,'result'=>$result]);
         } catch (\Throwable $e) { report($e); return response()->json(['message'=>$e->getMessage()],502); }
     }
+
+    /**
+     * Return servers the current account is allowed to manage from the client UI.
+     * Ordinary users see only their own servers; root administrators can troubleshoot all.
+     */
+    public function networkServers(Request $request)
+    {
+        $user = $request->user();
+        abort_unless($user, 401);
+
+        $query = Server::query()->orderBy('name');
+        if (!$user->root_admin) {
+            $query->where('owner_id', $user->id);
+        }
+
+        return response()->json([
+            'servers' => $query->get(['uuid', 'uuidShort', 'name'])->map(static fn ($server) => [
+                'uuid' => $server->uuid,
+                'identifier' => $server->uuidShort,
+                'name' => $server->name,
+            ])->values(),
+        ]);
+    }
+
+    private function networkServer(Request $request, string $identifier): Server
+    {
+        $user = $request->user();
+        abort_unless($user, 401);
+
+        $query = Server::query()->where('uuidShort', $identifier);
+        if (!$user->root_admin) {
+            $query->where('owner_id', $user->id);
+        }
+
+        $server = $query->first();
+        abort_unless($server, 404, 'Server not found or you do not own it.');
+        return $server;
+    }
+
+    private function providerZones(string $provider): array
+    {
+        if ($provider === 'dynu') {
+            $data = $this->dynu($this->credentials('dynu'), 'GET', '/dns');
+            $items = $data['domains'] ?? $data;
+        } elseif ($provider === 'cloudns') {
+            $data = $this->cloudns($this->credentials('cloudns'), 'list-zones', ['page' => 1, 'rows-per-page' => 100]);
+            $items = $data['zones'] ?? $data;
+        } else {
+            throw new \InvalidArgumentException('Unknown DNS provider.');
+        }
+
+        if (!is_array($items)) return [];
+        if (!array_is_list($items)) $items = array_values($items);
+
+        $zones = [];
+        foreach ($items as $item) {
+            if (is_string($item)) {
+                $name = strtolower(rtrim(trim($item), '.'));
+                $id = $name;
+            } elseif (is_array($item)) {
+                $name = (string) ($item['name'] ?? $item['domain'] ?? $item['domain_name'] ?? $item['domain-name'] ?? $item['zone'] ?? '');
+                $id = (string) ($item['id'] ?? $item['dnsId'] ?? $item['domainId'] ?? $item['domain-id'] ?? $item['zoneId'] ?? $name);
+                $name = strtolower(rtrim(trim($name), '.'));
+            } else {
+                continue;
+            }
+
+            if ($name !== '') $zones[] = ['id' => $id ?: $name, 'name' => $name];
+        }
+
+        return $zones;
+    }
+
+    private function providerRecords(string $provider, string $zoneId, string $zone): array
+    {
+        if ($provider === 'dynu') {
+            $data = $this->dynu($this->credentials('dynu'), 'GET', '/dns/' . rawurlencode($zoneId) . '/record');
+        } else {
+            $data = $this->cloudns($this->credentials('cloudns'), 'list-records', [
+                'domain-name' => $zone,
+                'page' => 1,
+                'rows-per-page' => 100,
+            ]);
+        }
+
+        $items = $data['records'] ?? $data;
+        if (!is_array($items)) return [];
+        if (!array_is_list($items)) $items = array_values($items);
+        return array_values(array_filter($items, 'is_array'));
+    }
+
+    private function recordHost(array $record, string $zone): string
+    {
+        $host = strtolower(rtrim((string) ($record['nodeName'] ?? $record['node_name'] ?? $record['host'] ?? $record['name'] ?? ''), '.'));
+        $zone = strtolower($zone);
+        if ($host === '' || $host === '@') return '';
+        if ($host === $zone) return '';
+        if (str_ends_with($host, '.' . $zone)) {
+            return substr($host, 0, -strlen('.' . $zone));
+        }
+        return $host;
+    }
+
+    private function remoteRecordId(array $result, array $records, string $host, string $type, string $zone): ?string
+    {
+        foreach (['id', 'recordId', 'record-id', 'record_id'] as $key) {
+            if (!empty($result[$key])) return (string) $result[$key];
+        }
+
+        foreach (['data', 'record', 'result'] as $nested) {
+            if (isset($result[$nested]) && is_array($result[$nested])) {
+                foreach (['id', 'recordId', 'record-id', 'record_id'] as $key) {
+                    if (!empty($result[$nested][$key])) return (string) $result[$nested][$key];
+                }
+            }
+        }
+
+        foreach ($records as $record) {
+            $recordHost = $this->recordHost($record, $zone);
+            $recordType = strtoupper((string) ($record['recordType'] ?? $record['record_type'] ?? $record['type'] ?? ''));
+            $id = $record['id'] ?? $record['recordId'] ?? $record['record-id'] ?? $record['record_id'] ?? null;
+            if ($id !== null && $recordHost === strtolower($host) && $recordType === strtoupper($type)) {
+                return (string) $id;
+            }
+        }
+
+        return null;
+    }
+
+    public function networkZones(Request $request)
+    {
+        $provider = $request->query('provider', 'dynu');
+        abort_unless(in_array($provider, ['dynu', 'cloudns'], true), 422, 'Unknown DNS provider.');
+
+        try {
+            $config = $this->readConfig();
+            $allowed = array_map('strtolower', $config['allowed_zones'] ?? []);
+            if (empty($allowed)) {
+                return response()->json(['zones' => [], 'message' => 'No domains have been enabled by the panel administrator yet.']);
+            }
+
+            $zones = array_values(array_filter($this->providerZones($provider), static fn ($zone) => in_array($zone['name'], $allowed, true)));
+            return response()->json(['zones' => $zones]);
+        } catch (\Throwable $e) {
+            report($e);
+            return response()->json(['message' => $e->getMessage()], 502);
+        }
+    }
+
+    public function networkRecords(Request $request)
+    {
+        $data = $request->validate(['server' => 'required|string|max:64']);
+        $server = $this->networkServer($request, $data['server']);
+        $records = $this->readConfig()['server_records'][$server->uuid] ?? [];
+
+        return response()->json([
+            'records' => array_values(array_map(static function ($record, $key) {
+                return [
+                    'key' => $key,
+                    'provider' => $record['provider'],
+                    'zone' => $record['zone'],
+                    'host' => $record['host'],
+                    'fqdn' => $record['fqdn'],
+                    'type' => $record['type'],
+                    'value' => $record['value'],
+                    'ttl' => $record['ttl'],
+                ];
+            }, $records, array_keys($records))),
+        ]);
+    }
+
+    public function createNetworkRecord(Request $request)
+    {
+        $data = $request->validate([
+            'server' => 'required|string|max:64',
+            'provider' => 'required|in:dynu,cloudns',
+            'zone' => 'required|string|max:253',
+            'host' => 'required|string|max:100',
+            'type' => 'required|in:A,AAAA,CNAME,TXT,SRV',
+            'value' => 'required|string|max:253',
+            'ttl' => 'nullable|integer|min:60|max:2592000',
+            'priority' => 'required_if:type,SRV|nullable|integer|min:0|max:65535',
+            'weight' => 'required_if:type,SRV|nullable|integer|min:0|max:65535',
+            'port' => 'required_if:type,SRV|nullable|integer|min:1|max:65535',
+        ]);
+
+        $server = $this->networkServer($request, $data['server']);
+        $provider = $data['provider'];
+        $zone = strtolower(rtrim(trim($data['zone']), '.'));
+        $host = strtolower(trim($data['host']));
+        $type = $data['type'];
+
+        $validHost = $type === 'SRV'
+            ? (bool) preg_match('/^_[A-Za-z0-9-]{1,62}\._(?:tcp|udp|tls)$/i', $host)
+            : (bool) preg_match('/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/', $host);
+        if (!$validHost) {
+            return response()->json(['message' => $type === 'SRV'
+                ? 'Use an SRV host like _minecraft._tcp.'
+                : 'Use one subdomain label, such as play or survival.'], 422);
+        }
+
+        if ($type === 'A' && filter_var($data['value'], FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) === false) {
+            return response()->json(['message' => 'Enter a valid IPv4 address for an A record.'], 422);
+        }
+        if ($type === 'AAAA' && filter_var($data['value'], FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) === false) {
+            return response()->json(['message' => 'Enter a valid IPv6 address for an AAAA record.'], 422);
+        }
+        if (in_array($type, ['CNAME', 'SRV'], true) && !preg_match('/^(?=.{1,253}$)(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\\.)*[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\\.?$/', $data['value'])) {
+            return response()->json(['message' => 'Enter a valid target hostname.'], 422);
+        }
+
+        $config = $this->readConfig();
+        $allowed = array_map('strtolower', $config['allowed_zones'] ?? []);
+        abort_unless(in_array($zone, $allowed, true), 403, 'This domain is not enabled for user subdomains.');
+
+        try {
+            $zoneInfo = collect($this->providerZones($provider))->firstWhere('name', $zone);
+            if (!$zoneInfo) return response()->json(['message' => 'That domain is not available from the configured DNS provider.'], 422);
+
+            $allRecords = $config['server_records'] ?? [];
+            foreach ($allRecords as $serverRecords) {
+                foreach ($serverRecords as $existing) {
+                    if (($existing['provider'] ?? '') === $provider
+                        && strtolower($existing['zone'] ?? '') === $zone
+                        && strtolower($existing['host'] ?? '') === $host
+                        && (($existing['type'] ?? '') === 'CNAME' || $type === 'CNAME' || ($existing['type'] ?? '') === $type)) {
+                        return response()->json(['message' => 'That hostname already has a managed DNS record. Choose another host or record type.'], 409);
+                    }
+                }
+            }
+
+            $remoteRecords = $this->providerRecords($provider, $zoneInfo['id'], $zone);
+            foreach ($remoteRecords as $existing) {
+                if ($this->recordHost($existing, $zone) !== $host) continue;
+                $existingType = strtoupper((string) ($existing['recordType'] ?? $existing['record_type'] ?? $existing['type'] ?? ''));
+                if ($existingType === 'CNAME' || $type === 'CNAME' || $existingType === $type) {
+                    return response()->json(['message' => 'A DNS record already exists for that hostname. Choose another host or remove the existing record first.'], 409);
+                }
+            }
+
+            $ttl = $data['ttl'] ?? 3600;
+            if ($provider === 'dynu') {
+                $body = [
+                    'domainName' => $zone,
+                    'nodeName' => $host,
+                    'recordType' => $type,
+                    'ttl' => $ttl,
+                    'state' => true,
+                ];
+                if ($type === 'A') $body['ipv4Address'] = $data['value'];
+                elseif ($type === 'AAAA') $body['ipv6Address'] = $data['value'];
+                elseif ($type === 'CNAME') $body['hostname'] = rtrim($data['value'], '.');
+                elseif ($type === 'TXT') $body['text'] = $data['value'];
+                else {
+                    $body['target'] = rtrim($data['value'], '.');
+                    $body['priority'] = (int) $data['priority'];
+                    $body['weight'] = (int) $data['weight'];
+                    $body['port'] = (int) $data['port'];
+                }
+                $result = $this->dynu($this->credentials('dynu'), 'POST', '/dns/' . rawurlencode($zoneInfo['id']) . '/record', $body);
+            } else {
+                $result = $this->cloudns($this->credentials('cloudns'), 'add-record', [
+                    'domain-name' => $zone,
+                    'host' => $host,
+                    'type' => $type,
+                    'record' => rtrim($data['value'], '.'),
+                    'ttl' => $ttl,
+                    'priority' => $data['priority'] ?? 0,
+                    'weight' => $data['weight'] ?? 0,
+                    'port' => $data['port'] ?? 0,
+                ]);
+            }
+
+            $remoteId = $this->remoteRecordId($result, [], $host, $type, $zone);
+            if (!$remoteId) {
+                $after = $this->providerRecords($provider, $zoneInfo['id'], $zone);
+                $remoteId = $this->remoteRecordId([], $after, $host, $type, $zone);
+            }
+            if (!$remoteId) {
+                throw new \RuntimeException('The DNS provider did not return a record ID. Check the provider dashboard before retrying.');
+            }
+
+            $key = substr(hash('sha256', $server->uuid . '|' . $provider . '|' . $zone . '|' . $host . '|' . $type), 0, 32);
+            $config['server_records'][$server->uuid][$key] = [
+                'owner_id' => $server->owner_id,
+                'server_uuid' => $server->uuid,
+                'provider' => $provider,
+                'zone' => $zone,
+                'zone_id' => $zoneInfo['id'],
+                'host' => $host,
+                'fqdn' => $host . '.' . $zone,
+                'type' => $type,
+                'value' => $data['value'],
+                'ttl' => $ttl,
+                'remote_id' => $remoteId,
+            ];
+            $this->writeConfig($config);
+
+            return response()->json(['success' => true, 'record' => [
+                'key' => $key,
+                'fqdn' => $host . '.' . $zone,
+                'type' => $type,
+                'value' => $data['value'],
+                'ttl' => $ttl,
+            ]], 201);
+        } catch (\Throwable $e) {
+            report($e);
+            return response()->json(['message' => $e->getMessage()], 502);
+        }
+    }
+
+    public function deleteNetworkRecord(Request $request, string $recordKey)
+    {
+        $data = $request->validate(['server' => 'required|string|max:64']);
+        $server = $this->networkServer($request, $data['server']);
+        $config = $this->readConfig();
+        $record = $config['server_records'][$server->uuid][$recordKey] ?? null;
+
+        abort_unless($record && (int) ($record['owner_id'] ?? 0) === (int) $server->owner_id, 404, 'Managed DNS record not found.');
+
+        try {
+            if ($record['provider'] === 'dynu') {
+                $result = $this->dynu($this->credentials('dynu'), 'DELETE',
+                    '/dns/' . rawurlencode($record['zone_id']) . '/record/' . rawurlencode($record['remote_id']));
+            } else {
+                $result = $this->cloudns($this->credentials('cloudns'), 'delete-record', [
+                    'domain-name' => $record['zone'],
+                    'record-id' => $record['remote_id'],
+                ]);
+            }
+
+            unset($config['server_records'][$server->uuid][$recordKey]);
+            if (empty($config['server_records'][$server->uuid])) unset($config['server_records'][$server->uuid]);
+            $this->writeConfig($config);
+
+            return response()->json(['success' => true]);
+        } catch (\Throwable $e) {
+            report($e);
+            return response()->json(['message' => $e->getMessage()], 502);
+        }
+    }
+
 }
