@@ -1,13 +1,12 @@
 <?php
 
-namespace App\Http\\Controllers\\Api;
+namespace App\Http\Controllers\Api;
 
-use App\Http\\Controllers\\Controller;
-use Illuminate\Http\\Request;
-use Illuminate\Support\\Facades\\Crypt;
-use Illuminate\Support\\Facades\\File;
-use Illuminate\Support\\Facades\\Http;
-use Illuminate\Validation\\ValidationException;
+use App\Http\Controllers\Controller;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Crypt;
+use Illuminate\Support\Facades\File;
+use Illuminate\Support\Facades\Http;
 
 class FalixDnsController extends Controller
 {
