@@ -1,13 +1,13 @@
 <?php
 
-namespace App\\Http\\Controllers\\Api;
+namespace App\Http\\Controllers\\Api;
 
-use App\\Http\\Controllers\\Controller;
-use Illuminate\\Http\\Request;
-use Illuminate\\Support\\Facades\\Crypt;
-use Illuminate\\Support\\Facades\\File;
-use Illuminate\\Support\\Facades\\Http;
-use Illuminate\\Validation\\ValidationException;
+use App\Http\\Controllers\\Controller;
+use Illuminate\Http\\Request;
+use Illuminate\Support\\Facades\\Crypt;
+use Illuminate\Support\\Facades\\File;
+use Illuminate\Support\\Facades\\Http;
+use Illuminate\Validation\\ValidationException;
 
 class FalixDnsController extends Controller
 {
@@ -26,7 +26,7 @@ class FalixDnsController extends Controller
         $path = $this->configPath();
         if (!is_file($path)) return [];
         try { return json_decode(Crypt::decryptString(file_get_contents($path)), true) ?: []; }
-        catch (\\Throwable $e) { report($e); throw new \\RuntimeException('DNS settings could not be decrypted. Check that APP_KEY has not changed.'); }
+        catch (\Throwable $e) { report($e); throw new \RuntimeException('DNS settings could not be decrypted. Check that APP_KEY has not changed.'); }
     }
 
     private function writeConfig(array $config): void
@@ -65,8 +65,8 @@ class FalixDnsController extends Controller
     private function credentials(string $provider): array
     {
         $c = $this->readConfig()[$provider] ?? [];
-        if ($provider === 'dynu' && empty($c['api_key'])) throw new \\RuntimeException('Dynu API key is not configured.');
-        if ($provider === 'cloudns' && (empty($c['auth_id']) || empty($c['auth_password']))) throw new \\RuntimeException('ClouDNS API credentials are not configured.');
+        if ($provider === 'dynu' && empty($c['api_key'])) throw new \RuntimeException('Dynu API key is not configured.');
+        if ($provider === 'cloudns' && (empty($c['auth_id']) || empty($c['auth_password']))) throw new \RuntimeException('ClouDNS API credentials are not configured.');
         return $c;
     }
 
@@ -75,7 +75,7 @@ class FalixDnsController extends Controller
         $request = Http::acceptJson()->withHeaders(['API-Key' => $credentials['api_key']])->timeout(20);
         $response = $method === 'GET' ? $request->get('https://api.dynu.com/v2'.$path, $data)
             : ($method === 'DELETE' ? $request->delete('https://api.dynu.com/v2'.$path, $data) : $request->post('https://api.dynu.com/v2'.$path, $data));
-        if (!$response->successful()) throw new \\RuntimeException('Dynu API returned HTTP '.$response->status().': '.substr($response->body(), 0, 300));
+        if (!$response->successful()) throw new \RuntimeException('Dynu API returned HTTP '.$response->status().': '.substr($response->body(), 0, 300));
         return $response->json() ?? [];
     }
 
@@ -84,10 +84,10 @@ class FalixDnsController extends Controller
         $data['auth-id'] = $credentials['auth_id'];
         $data['auth-password'] = $credentials['auth_password'];
         $response = Http::asForm()->acceptJson()->timeout(20)->post('https://api.cloudns.net/dns/'.$endpoint.'.json', $data);
-        if (!$response->successful()) throw new \\RuntimeException('ClouDNS API returned HTTP '.$response->status().'.');
+        if (!$response->successful()) throw new \RuntimeException('ClouDNS API returned HTTP '.$response->status().'.');
         $json = $response->json();
         if (isset($json['status']) && strtolower((string)$json['status']) !== 'success') {
-            throw new \\RuntimeException($json['statusDescription'] ?? 'ClouDNS rejected the request.');
+            throw new \RuntimeException($json['statusDescription'] ?? 'ClouDNS rejected the request.');
         }
         return $json;
     }
@@ -106,7 +106,7 @@ class FalixDnsController extends Controller
                 return response()->json(['zones' => $data]);
             }
             return response()->json(['message' => 'Unknown DNS provider.'], 422);
-        } catch (\\Throwable $e) { report($e); return response()->json(['message' => $e->getMessage()], 502); }
+        } catch (\Throwable $e) { report($e); return response()->json(['message' => $e->getMessage()], 502); }
     }
 
     public function records(Request $request)
@@ -121,7 +121,7 @@ class FalixDnsController extends Controller
             }
             $records = $this->cloudns($this->credentials('cloudns'), 'list-records', ['domain-name'=>$data['zone'], 'page'=>1, 'rows-per-page'=>100]);
             return response()->json(['records' => $records]);
-        } catch (\\Throwable $e) { report($e); return response()->json(['message'=>$e->getMessage()], 502); }
+        } catch (\Throwable $e) { report($e); return response()->json(['message'=>$e->getMessage()], 502); }
     }
 
     public function createRecord(Request $request)
@@ -151,7 +151,7 @@ class FalixDnsController extends Controller
                 ]);
             }
             return response()->json(['success'=>true,'result'=>$result],201);
-        } catch (\\Throwable $e) { report($e); return response()->json(['message'=>$e->getMessage()],502); }
+        } catch (\Throwable $e) { report($e); return response()->json(['message'=>$e->getMessage()],502); }
     }
 
     public function deleteRecord(Request $request, string $record)
@@ -166,6 +166,6 @@ class FalixDnsController extends Controller
                 $result=$this->cloudns($this->credentials('cloudns'),'delete-record',['domain-name'=>$data['zone'],'record-id'=>$record]);
             }
             return response()->json(['success'=>true,'result'=>$result]);
-        } catch (\\Throwable $e) { report($e); return response()->json(['message'=>$e->getMessage()],502); }
+        } catch (\Throwable $e) { report($e); return response()->json(['message'=>$e->getMessage()],502); }
     }
 }
