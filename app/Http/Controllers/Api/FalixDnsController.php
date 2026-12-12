@@ -51,11 +51,13 @@ class FalixDnsController extends Controller
         $data = $request->validate([
             'dynu_api_key' => 'nullable|string|max:500',
             'cloudns_auth_id' => 'nullable|string|max:100',
+            'cloudns_auth_type' => 'nullable|in:auth-id,sub-auth-id',
             'cloudns_auth_password' => 'nullable|string|max:500',
         ]);
         $config = $this->readConfig();
         if (array_key_exists('dynu_api_key', $data) && $data['dynu_api_key'] !== null && $data['dynu_api_key'] !== '') $config['dynu']['api_key'] = $data['dynu_api_key'];
         if (!empty($data['cloudns_auth_id'])) $config['cloudns']['auth_id'] = $data['cloudns_auth_id'];
+        if (!empty($data['cloudns_auth_type'])) $config['cloudns']['auth_type'] = $data['cloudns_auth_type'];
         if (!empty($data['cloudns_auth_password'])) $config['cloudns']['auth_password'] = $data['cloudns_auth_password'];
         $this->writeConfig($config);
         return response()->json(['success' => true, 'dynu_configured' => !empty($config['dynu']['api_key']), 'cloudns_configured' => !empty($config['cloudns']['auth_id']) && !empty($config['cloudns']['auth_password'])]);
@@ -80,7 +82,7 @@ class FalixDnsController extends Controller
 
     private function cloudns(array $credentials, string $endpoint, array $data = [])
     {
-        $data['auth-id'] = $credentials['auth_id'];
+        $data[$credentials['auth_type'] ?? 'auth-id'] = $credentials['auth_id'];
         $data['auth-password'] = $credentials['auth_password'];
         $response = Http::asForm()->acceptJson()->timeout(20)->post('https://api.cloudns.net/dns/'.$endpoint.'.json', $data);
         if (!$response->successful()) throw new \RuntimeException('ClouDNS API returned HTTP '.$response->status().'.');
