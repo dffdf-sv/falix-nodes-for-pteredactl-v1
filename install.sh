@@ -224,30 +224,20 @@ content = path.read_text()
 marker = "<!-- Falix Subdomain Manager -->"
 script = '<script src="' + sys.argv[2] + '"></script>'
 
-# Remove any previous copy from the head so this page script runs after
-# Pterodactyl's main.js has mounted the React navigation.
+# Remove every earlier copy, including the old head/defer insertion.
 content = re.sub(
-    r'(?m)^[ \\t]*<!-- Falix Subdomain Manager -->[ \\t]*\\n[ \\t]*<script(?: defer)? src="/themes/subdomain-manager\\.js[^"]*"></script>[ \\t]*\\n?',
+    r'(?m)^[ \t]*<!-- Falix Subdomain Manager -->[ \t]*\n?',
     "",
     content,
 )
 content = re.sub(
-    r'<script(?: defer)? src="/themes/subdomain-manager\\.js[^"]*"></script>',
+    r'<script(?: defer)? src="/themes/subdomain-manager\.js[^"]*"></script>',
     "",
     content,
 )
 if "</body>" not in content:
     raise SystemExit("Cannot safely install Networking page script in " + str(path))
-if marker not in content:
-    content = content.replace("</body>", "    " + marker + "\\n    " + script + "\\n</body>", 1)
-else:
-    # A stale marker without its script is repaired on every update.
-    content = re.sub(
-        r'(?m)^[ \\t]*<!-- Falix Subdomain Manager -->[ \\t]*$',
-        marker + "\\n    " + script,
-        content,
-        count=1,
-    )
+content = content.replace("</body>", "    " + marker + "\n    " + script + "\n</body>", 1)
 path.write_text(content)
 PY
 
