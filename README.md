@@ -52,7 +52,7 @@ The client panel includes a dedicated **Networking** page at `/networking`, link
 4. Add the domains users may use to **Domains enabled for users**, separated by commas, then save.
 5. Users open **Networking → Subdomains & DNS**, choose one of the enabled domains and create records for their server. The address creator can also update the selected allocation's Pterodactyl IP Alias to the new hostname; deleting that managed address restores the previous alias, unless an administrator changed it in the meantime.
 
-Provider credentials and per-server record mappings are encrypted with Laravel's `APP_KEY` and stored in `storage/app/private/falix-dns.enc`. Credentials are not returned to the browser. Back up the panel's APP_KEY and keep it unchanged.
+Provider credentials and per-server record mappings are encrypted with Laravel's `APP_KEY` and stored in `storage/app/private/falix-dns.enc`. Credentials are not returned to the browser. Back up the panel's APP_KEY and keep it unchanged. New records request a 30-second TTL by default. Dynu receives 30 seconds; ClouDNS has a 60-second minimum and the plugin rounds up to its next supported TTL (with a 1-hour fallback if the account does not permit custom TTLs).
 
 Dynu API documentation: https://www.dynu.com/en-US/Support/API  
 ClouDNS API documentation: https://www.cloudns.net/wiki/article/41/

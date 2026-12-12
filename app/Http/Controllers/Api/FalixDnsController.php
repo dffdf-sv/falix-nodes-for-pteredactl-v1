@@ -120,6 +120,34 @@ class FalixDnsController extends Controller
         return $response->json() ?? [];
     }
 
+    /**
+     * ClouDNS accepts a fixed set of TTLs starting at 60 seconds.
+     * If an account rejects custom TTLs, retry with its common 1-hour default.
+     */
+    private function cloudnsAddRecord(array $credentials, array $data, int $requestedTtl): array
+    {
+        $supported = [60, 300, 900, 1800, 3600, 21600, 43200, 86400, 172800, 259200, 604800, 1209600, 2592000];
+        $ttl = 2592000;
+        foreach ($supported as $candidate) {
+            if ($requestedTtl <= $candidate) {
+                $ttl = $candidate;
+                break;
+            }
+        }
+
+        $data['ttl'] = $ttl;
+        try {
+            return [$this->cloudns($credentials, 'add-record', $data), $ttl];
+        } catch (\Throwable $e) {
+            if ($ttl === 3600 || stripos($e->getMessage(), 'ttl') === false) {
+                throw $e;
+            }
+
+            $data['ttl'] = 3600;
+            return [$this->cloudns($credentials, 'add-record', $data), 3600];
+        }
+    }
+
     private function cloudns(array $credentials, string $endpoint, array $data = [])
     {
         $data[$credentials['auth_type'] ?? 'auth-id'] = $credentials['auth_id'];
@@ -171,13 +199,13 @@ class FalixDnsController extends Controller
         $data = $request->validate([
             'provider'=>'required|in:dynu,cloudns','zone'=>'required|string|max:253','zone_id'=>'nullable|string|max:80',
             'host'=>'required|string|max:253','type'=>'required|in:A,AAAA,CNAME,TXT,MX,SRV','value'=>'required|string|max:2000',
-            'ttl'=>'nullable|integer|min:60|max:2592000','priority'=>'nullable|integer|min:0|max:65535',
+            'ttl'=>'nullable|integer|min:30|max:2592000','priority'=>'nullable|integer|min:0|max:65535',
         ]);
         if (!preg_match('/^(?:@|\\*|[A-Za-z0-9_-]+(?:\\.[A-Za-z0-9_-]+)*)$/', $data['host'])) return response()->json(['message'=>'Invalid host name.'], 422);
         try {
             if ($data['provider'] === 'dynu') {
                 $id = $data['zone_id'] ?: $data['zone'];
-                $body = ['domainName'=>$data['zone'],'nodeName'=>$data['host']==='@'?'':$data['host'],'recordType'=>$data['type'],'ttl'=>$data['ttl'] ?? 1800,'state'=>true];
+                $body = ['domainName'=>$data['zone'],'nodeName'=>$data['host']==='@'?'':$data['host'],'recordType'=>$data['type'],'ttl'=>$data['ttl'] ?? 30,'state'=>true];
                 if ($data['type']==='A') $body['ipv4Address']=$data['value'];
                 elseif ($data['type']==='AAAA') $body['ipv6Address']=$data['value'];
                 elseif ($data['type']==='CNAME') $body['hostname']=$data['value'];
@@ -186,10 +214,10 @@ class FalixDnsController extends Controller
                 if (isset($data['priority'])) $body['priority']=$data['priority'];
                 $result=$this->dynu($this->credentials('dynu'),'POST','/dns/'.rawurlencode($id).'/record',$body);
             } else {
-                $result=$this->cloudns($this->credentials('cloudns'),'add-record',[
+                [$result] = $this->cloudnsAddRecord($this->credentials('cloudns'), [
                     'domain-name'=>$data['zone'],'host'=>$data['host'],'type'=>$data['type'],'record'=>$data['value'],
-                    'ttl'=>$data['ttl'] ?? 3600,'priority'=>$data['priority'] ?? 0,
-                ]);
+                    'priority'=>$data['priority'] ?? 0,
+                ], (int) ($data['ttl'] ?? 30));
             }
             return response()->json(['success'=>true,'result'=>$result],201);
         } catch (\Throwable $e) { report($e); return response()->json(['message'=>$e->getMessage()],502); }
@@ -398,7 +426,7 @@ class FalixDnsController extends Controller
             'host' => 'required|string|max:100',
             'type' => 'required|in:A,AAAA,CNAME,TXT,SRV',
             'value' => 'required|string|max:253',
-            'ttl' => 'nullable|integer|min:60|max:2592000',
+            'ttl' => 'nullable|integer|min:30|max:2592000',
             'priority' => 'required_if:type,SRV|nullable|integer|min:0|max:65535',
             'weight' => 'required_if:type,SRV|nullable|integer|min:0|max:65535',
             'port' => 'required_if:type,SRV|nullable|integer|min:1|max:65535',
@@ -459,7 +487,7 @@ class FalixDnsController extends Controller
                 }
             }
 
-            $ttl = $data['ttl'] ?? 3600;
+            $ttl = (int) ($data['ttl'] ?? 30);
             if ($provider === 'dynu') {
                 $body = [
                     'domainName' => $zone,
@@ -480,16 +508,15 @@ class FalixDnsController extends Controller
                 }
                 $result = $this->dynu($this->credentials('dynu'), 'POST', '/dns/' . rawurlencode($zoneInfo['id']) . '/record', $body);
             } else {
-                $result = $this->cloudns($this->credentials('cloudns'), 'add-record', [
+                [$result, $ttl] = $this->cloudnsAddRecord($this->credentials('cloudns'), [
                     'domain-name' => $zone,
                     'host' => $host,
                     'type' => $type,
                     'record' => rtrim($data['value'], '.'),
-                    'ttl' => $ttl,
                     'priority' => $data['priority'] ?? 0,
                     'weight' => $data['weight'] ?? 0,
                     'port' => $data['port'] ?? 0,
-                ]);
+                ], $ttl);
             }
 
             $remoteId = $this->remoteRecordId($result, [], $host, $type, $zone);
