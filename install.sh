@@ -121,8 +121,8 @@ install_theme() {
     css="$assets/$THEME_ID.css"
     link_url="/themes/$THEME_ID.css?v=$THEME_VERSION"
     script_url="/themes/modrinth-manager.js?v=$THEME_VERSION"
+    dns_script_url="/themes/subdomain-manager.js?v=$THEME_VERSION"
     dns_route="$PANEL_DIR/routes/falix-dns.php"
-    dns_controller="$controller_dir/FalixDnsController.php"
     # Pterodactyl v1 uses api-client.php / api-application.php rather than api.php.
     # Prefer the client route file because this manager uses the signed-in client session.
     if [[ -f "$PANEL_DIR/routes/api-client.php" ]]; then
@@ -133,6 +133,7 @@ install_theme() {
         fail "Pterodactyl API route files were not found (expected routes/api-client.php)."
     fi
     controller_dir="$PANEL_DIR/app/Http/Controllers/Api"
+    dns_controller="$controller_dir/FalixDnsController.php"
     route_file="$PANEL_DIR/routes/falix-modrinth.php"
     controller_file="$controller_dir/FalixModrinthController.php"
     [[ -f "$api_routes" ]] || fail "The Pterodactyl API routes file was not found."
@@ -213,6 +214,25 @@ else:
     if "</head>" not in content:
         raise SystemExit("Cannot safely install Modrinth manager script in " + str(path))
     content = content.replace("</head>", "        " + marker + "\n        " + script + "\n    </head>", 1)
+path.write_text(content)
+PY
+
+    python3 - "$wrapper" "$dns_script_url" <<'PY'
+import pathlib, re, sys
+path = pathlib.Path(sys.argv[1])
+content = path.read_text()
+marker = "<!-- Falix Subdomain Manager -->"
+script = '<script defer src="' + sys.argv[2] + '"></script>'
+pattern = re.compile(r'(?m)^[ \\t]*<!-- Falix Subdomain Manager -->[ \\t]*\\n[ \\t]*<script defer src="/themes/subdomain-manager\\.js[^"]*"></script>')
+old = re.compile(r'<script defer src="/themes/subdomain-manager\\.js[^"]*"></script>')
+if pattern.search(content):
+    content = pattern.sub(lambda _: "        " + marker + "\\n        " + script, content, count=1)
+elif old.search(content):
+    content = old.sub(lambda _: marker + "\\n        " + script, content, count=1)
+else:
+    if "</head>" not in content:
+        raise SystemExit("Cannot safely install Subdomain Manager script in " + str(path))
+    content = content.replace("</head>", "        " + marker + "\\n        " + script + "\\n    </head>", 1)
 path.write_text(content)
 PY
 
