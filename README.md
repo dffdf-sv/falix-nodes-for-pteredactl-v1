@@ -37,6 +37,8 @@ The server must use a compatible Minecraft Java loader. Check each mod's require
 
 ## Networking panel
 
+The installer rebuilds Composer's optimized autoloader after installing the custom API controllers so Pterodactyl can resolve the `Pterodactyl\\Http\\Controllers\\Api` classes.
+
 The client panel includes a dedicated **Networking** page at `/networking`, linked from the panel navigation for normal users. It provides a server-scoped networking workspace with:
 - **Subdomains & DNS:** self-service subdomain records using panel-configured Dynu or ClouDNS accounts. Supported types: A, AAAA, CNAME, TXT and SRV (including Minecraft service records). Users can create/delete DNS records for servers they own or have been added to as a subuser, on domains explicitly allowed by a root administrator. Root administrators can also see all servers.
 - **Bandwidth:** current network RX/TX counters reported by Wings. These counters reset when the server restarts; historical charts and traffic caps are not included.
