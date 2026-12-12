@@ -191,7 +191,10 @@ class FalixDnsController extends Controller
 
         $query = Server::query()->orderBy('name');
         if (!$user->root_admin) {
-            $query->where('owner_id', $user->id);
+            $query->where(function ($scope) use ($user) {
+                $scope->where('owner_id', $user->id)
+                    ->orWhereHas('subusers', static fn ($subusers) => $subusers->where('user_id', $user->id));
+            });
         }
 
         return response()->json([
@@ -210,7 +213,10 @@ class FalixDnsController extends Controller
 
         $query = Server::query()->where('uuidShort', $identifier);
         if (!$user->root_admin) {
-            $query->where('owner_id', $user->id);
+            $query->where(function ($scope) use ($user) {
+                $scope->where('owner_id', $user->id)
+                    ->orWhereHas('subusers', static fn ($subusers) => $subusers->where('user_id', $user->id));
+            });
         }
 
         $server = $query->first();
