@@ -97,8 +97,8 @@ class FalixDnsController extends Controller
         if (!empty($data['cloudns_auth_password'])) $config['cloudns']['auth_password'] = $data['cloudns_auth_password'];
         if (array_key_exists('allowed_bases', $data)) {
             $config['allowed_bases'] = [
-                'dynu' => array_values(array_unique(array_map(static fn ($name) => strtolower(trim($name, ". \\t\\n\\r\\0\\x0B")), $data['allowed_bases']['dynu'] ?? []))),
-                'cloudns' => array_values(array_unique(array_map(static fn ($name) => strtolower(trim($name, ". \\t\\n\\r\\0\\x0B")), $data['allowed_bases']['cloudns'] ?? []))),
+                'dynu' => array_values(array_unique(array_map(static fn ($name) => strtolower(trim($name, " .\t\n\r\0\x0B")), $data['allowed_bases']['dynu'] ?? []))),
+                'cloudns' => array_values(array_unique(array_map(static fn ($name) => strtolower(trim($name, " .\t\n\r\0\x0B")), $data['allowed_bases']['cloudns'] ?? []))),
             ];
         }
         if (array_key_exists('allowed_zones', $data)) {
