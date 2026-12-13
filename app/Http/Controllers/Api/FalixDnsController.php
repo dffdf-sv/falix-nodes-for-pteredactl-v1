@@ -1057,7 +1057,20 @@ class FalixDnsController extends Controller
 
         try {
             abort_unless(($domain['provider'] ?? '') === 'dynu' && !empty($domain['remote_id']), 409, 'The Dynu service ID is missing; refusing to guess which provider hostname to delete.');
-            $this->dynu($this->credentials('dynu'), 'DELETE', '/dns/' . rawurlencode($domain['remote_id']));
+
+            // The user may have deleted this hostname directly in Dynu.
+            // Treat provider 404/410 as already deleted, then still remove the
+            // stale local entry and restore its allocation alias below.
+            try {
+                $this->dynu($this->credentials('dynu'), 'DELETE', '/dns/' . rawurlencode($domain['remote_id']));
+            } catch (\\Throwable $providerError) {
+                $message = $providerError->getMessage();
+                $alreadyGone = preg_match('/(?:HTTP\\s*|API error\\s*\\()(?:(?:404)|(?:410))\\b/i', $message)
+                    || preg_match('/\\b(?:not found|does not exist|already deleted)\\b/i', $message);
+                if (!$alreadyGone) {
+                    throw $providerError;
+                }
+            }
 
             $allocationId = (int) ($domain['allocation_id'] ?? 0);
             $hasManagedAlias = array_key_exists('previous_ip_alias', $domain);
