@@ -40,7 +40,7 @@ jobs:
           grep -F "vanilla|sponge" theme/subdomain-manager.js
           grep -F 'id="srv-preview"' theme/subdomain-manager.js
           grep -F "button.dataset.srvHost" theme/subdomain-manager.js
-          grep -F 'hostName.replace(/^\\.+|\\.+$/g' theme/subdomain-manager.js
+          grep -F 'hostName.replace(/^\.+|\.+$/g' theme/subdomain-manager.js
       - name: Verify ports come only from server allocations
         run: |
           ! grep -E '25565|19132|19133|34197|2456|2457|2458|27015' theme/subdomain-manager.js
