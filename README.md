@@ -21,6 +21,8 @@ The installer requires Ubuntu 26.04 on amd64 or arm64, root access, and an inter
 | 3 | Skip server installation and theme an existing Pterodactyl v1 panel. |
 | 4 | Restore the original panel templates/name and remove eggs/nests imported by this installer. Eggs in use are kept. |
 | 5 | Download and import official game, application and language eggs into category-specific nests. |
+| 6 | Install/update the separate upstream Modrinth Plugins Blueprint extension. |
+| 7 | Remove that Modrinth Plugins extension. |
 | 0 | Exit. |
 
 ## Theme
@@ -29,15 +31,27 @@ The theme is applied to both the Pterodactyl v1 client UI and AdminLTE admin are
 
 Original client/admin templates are backed up once. If you change APP_NAME, its previous value is backed up separately. Menu item **4** restores these saved values without reverting unrelated .env settings.
 
-## Modrinth mod manager
+## Blueprint extension bundle
 
-The client panel includes a dedicated **Modrinth** page linked in the top navigation. It searches Minecraft Java mods, lets you choose one of your accessible servers, filters versions by loader (Fabric, Forge, NeoForge or Quilt) and Minecraft version, and installs the selected JAR into that server's `/mods` folder using the signed upload URL from Pterodactyl's existing Client API. Public Modrinth metadata is fetched through a rate-limited, cached Panel-side proxy with a project-specific User-Agent; no Modrinth token or Panel API key is stored in the browser.
+The repository includes a one-line installer for the extension collection. Before using it, upload the supplied collection ZIP to this repository at `assets/blueprint-bundle.zip` using GitHub's **Add file → Upload files** page. The installer verifies the archive's SHA-256 checksum, reads the nested ZIP files automatically, and installs only contained `.blueprint` packages. It does not install the six manual-only ZIPs.
 
-The server must use a compatible Minecraft Java loader. Check each mod's requirements and dependencies on Modrinth. The manager does not restart servers automatically; restart after installing or updating mods. Back up the server before making changes. Review third-party mod files before installation.
+Run on the panel after the archive has been uploaded:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/dffdf-sv/falix-nodes-for-pteredactl-v1/main/scripts/install-blueprint-bundle.sh | sudo bash
+```
+
+The installer asks for confirmation of a panel/database backup, prompts for each extension, skips the outdated Modrinth Browser package in the collection, and asks you to choose only one of the two overlapping server.properties editors. Extensions have different Blueprint target versions; a matching manifest target is not a guarantee of compatibility. Review each prompt and take a snapshot before installing.
+
+## Modrinth Plugins (optional Blueprint extension)
+
+The old custom Falix Modrinth Mods page, JavaScript, API route and controller have been removed from this project. The theme installer also removes their active references from an existing panel while leaving the Falix Networking/DNS integration in place.
+
+For a separate Modrinth **Plugins** page, installer menu option **6** downloads and verifies upstream [Modrinth Browser v1.2.3](https://github.com/fernsehheft/BluePrint-Free-Plugins-Extension), then installs it through Blueprint. It targets Blueprint `beta-2026-08` and requires Node.js 22 or newer. Menu option **7** removes that separate extension. This third-party page is for server plugin JARs, not a replacement custom Falix Mods manager.
 
 ## Networking panel
 
-The installer rebuilds Composer's optimized autoloader after installing the custom API controllers so Pterodactyl can resolve the `Pterodactyl\\Http\\Controllers\\Api` classes.
+The installer rebuilds Composer's optimized autoloader after installing the custom Networking/DNS API controller so Pterodactyl can resolve the `Pterodactyl\\Http\\Controllers\\Api` class.
 
 The client panel includes a dedicated **Networking** page at `/networking`, linked from the panel navigation for normal users. The default view is simplified: users can create a server address with one button, while provider settings and other controls are tucked under **Advanced options**. New subdomain registration is Dynu-only: Networking queries Dynu's membership-filtered suffix list, creates a fresh DNS service through Dynu's v2 API, points it at the selected allocation's public IP, and verifies an SRV record using that allocation's port. Dynu supports SRV on third-level hostnames, but its current membership page marks API access as membership-only; account-level hostname quotas also apply. After successful registration, the selected Pterodactyl allocation's IP Alias is set to the new hostname. If the managed hostname is later deleted, its IP Alias is cleared only when it still matches that hostname; a manually changed alias is preserved. Existing-zone DNS record tools remain separate from new-subdomain registration. When an allocation IP is private, the plugin resolves the node FQDN and uses a public IP instead; if no public IP can be resolved, it stops rather than publish an unusable private address. Advanced networking modules are hidden until opened. It provides a server-scoped networking workspace with:
 - **Subdomains & DNS:** self-service subdomain records using panel-configured Dynu or ClouDNS accounts. Supported types: A, AAAA, CNAME, TXT and SRV (including Minecraft service records). Server owners can create/delete DNS records on domains explicitly allowed by a root administrator. Subusers can view Networking information, but DNS changes are restricted to the server owner and panel administrators. Root administrators can also see all servers.
