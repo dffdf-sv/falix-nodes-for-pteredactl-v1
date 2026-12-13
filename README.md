@@ -106,3 +106,6 @@ This project does **not** yet implement a separate Falix-style hosting business 
 
 
 **Dynu SRV port handling:** The plugin uses Dynu v2 `host` as the target hostname and `port` as a separate integer SRV field. It updates an existing matching SRV record rather than blindly adding another one, reads the record back to verify target and port, and exposes a **Fix SRV / port** action for previously registered hostnames.
+
+
+**Dynu SRV fix (v1.5.1):** Dynu v2 record lists use the `dnsRecords` response array. The integration now parses that exact envelope, sends explicit JSON request bodies, checks Dynu's API-level `statusCode`, updates the matching record by ID, and verifies the stored `port` and `host` values. A single-server SRV record uses weight 0.

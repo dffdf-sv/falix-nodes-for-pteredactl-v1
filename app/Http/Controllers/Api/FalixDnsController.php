@@ -125,11 +125,29 @@ class FalixDnsController extends Controller
 
     private function dynu(array $credentials, string $method, string $path, array $data = [])
     {
-        $request = Http::acceptJson()->withHeaders(['API-Key' => $credentials['api_key']])->timeout(20);
-        $response = $method === 'GET' ? $request->get('https://api.dynu.com/v2'.$path, $data)
-            : ($method === 'DELETE' ? $request->delete('https://api.dynu.com/v2'.$path, $data) : $request->post('https://api.dynu.com/v2'.$path, $data));
-        if (!$response->successful()) throw new \RuntimeException('Dynu API returned HTTP '.$response->status().': '.substr($response->body(), 0, 300));
-        return $response->json() ?? [];
+        // Dynu v2 requires JSON bodies. Make this explicit so SRV integer
+        // fields (especially "port") are never silently form-encoded or lost.
+        $request = Http::asJson()->acceptJson()->withHeaders(['API-Key' => $credentials['api_key']])->timeout(20);
+        $url = 'https://api.dynu.com/v2' . $path;
+        $response = $method === 'GET' ? $request->get($url, $data)
+            : ($method === 'DELETE' ? $request->delete($url, $data) : $request->post($url, $data));
+
+        if (!$response->successful()) {
+            throw new \RuntimeException('Dynu API returned HTTP ' . $response->status() . ': ' . substr($response->body(), 0, 300));
+        }
+
+        $json = $response->json();
+        if (!is_array($json)) {
+            throw new \RuntimeException('Dynu returned an invalid JSON response for ' . $path . '.');
+        }
+
+        // Dynu may return API-level statusCode errors inside HTTP 200 responses.
+        if (isset($json['statusCode']) && (int) $json['statusCode'] !== 200) {
+            $detail = $json['message'] ?? $json['error'] ?? $json['type'] ?? 'Unknown Dynu API error';
+            throw new \RuntimeException('Dynu API error (' . (int) $json['statusCode'] . '): ' . (is_scalar($detail) ? (string) $detail : json_encode($detail)));
+        }
+
+        return $json;
     }
 
     /**
@@ -138,9 +156,13 @@ class FalixDnsController extends Controller
     private function dynuSrvRecords(array $credentials, string $serviceId): array
     {
         $data = $this->dynu($credentials, 'GET', '/dns/' . rawurlencode($serviceId) . '/record');
-        $items = $data['records'] ?? $data['data'] ?? $data;
 
-        if (is_array($items) && isset($items['records']) && is_array($items['records'])) {
+        // Dynu v2's actual list envelope is {"statusCode":200,"dnsRecords":[...]}.
+        // Older response variants are retained as fallbacks for compatibility.
+        $items = $data['dnsRecords'] ?? $data['records'] ?? $data['data'] ?? $data;
+        if (is_array($items) && isset($items['dnsRecords']) && is_array($items['dnsRecords'])) {
+            $items = $items['dnsRecords'];
+        } elseif (is_array($items) && isset($items['records']) && is_array($items['records'])) {
             $items = $items['records'];
         }
         if (!is_array($items)) return [];
@@ -207,7 +229,7 @@ class FalixDnsController extends Controller
             'state' => true,
             'host' => $target,
             'priority' => 0,
-            'weight' => 5,
+            'weight' => 0,
             'port' => (int) $port,
         ];
 
