@@ -30,6 +30,11 @@ jobs:
       - name: Verify Networking mutation authorization
         run: |
           test "$(grep -c '\$this->assertNetworkManager(\$request, \$server)' app/Http/Controllers/Api/FalixDnsController.php)" -ge 5
+      - name: Verify Dynu v2 DNS record fields
+        run: |
+          grep -F "'textData'" app/Http/Controllers/Api/FalixDnsController.php
+          grep -F "'host'" app/Http/Controllers/Api/FalixDnsController.php
+          grep -F "'port'" app/Http/Controllers/Api/FalixDnsController.php
       - name: Check theme asset
         run: test -s theme/falix-inspired.css
       - name: Verify installer references its theme
