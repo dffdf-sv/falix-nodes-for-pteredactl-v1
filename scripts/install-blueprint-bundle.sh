@@ -7,6 +7,7 @@ SOURCE=""
 if [[ "$#" -gt 0 ]]; then SOURCE="$1"; else SOURCE="$DEFAULT_BUNDLE_URL"; fi
 die(){ echo "ERROR: $*" >&2; exit 1; }
 [[ "$EUID" -eq 0 ]] || die "Run with sudo."
+[[ -r /dev/tty ]] || die "An interactive terminal is required; run this command directly in SSH."
 [[ -f "$PANEL_DIR/artisan" && -f "$PANEL_DIR/.env" ]] || die "Panel missing."
 command -v blueprint >/dev/null 2>&1 || die "Install official Blueprint first."
 command -v python3 >/dev/null 2>&1 || die "python3 missing."
@@ -67,7 +68,7 @@ echo "Found extensions:"
 column -t -s "$(printf '\t')" "$TMP/manifest.tsv" || cat "$TMP/manifest.tsv"
 echo
 echo "WARNING: target versions vary. Backup the panel and database before proceeding."
-read -r -p "Have you backed up the panel and database? Type YES: " ok
+read -r -p "Have you backed up the panel and database? Type YES: " ok </dev/tty
 [[ "$ok" == YES ]] || die "Cancelled."
 properties=""
 all=0
@@ -77,7 +78,7 @@ while IFS="$(printf '\t')" read -r filename name identifier version target; do
   blueserverproperties|serverpropsmanager)
    if [[ -z "$properties" ]]; then
     echo "Two server.properties editors: 1) Blue Server Properties 2) Server Properties Manager 3) Skip both"
-    read -r -p "Choose [1/2/3]: " choice
+    read -r -p "Choose [1/2/3]: " choice </dev/tty
     case "$choice" in 1) properties=blueserverproperties ;; 2) properties=serverpropsmanager ;; 3) properties=skip ;; *) die "Invalid choice." ;; esac
    fi
    [[ "$properties" == "$identifier" ]] || { echo "Skipping duplicate properties editor $identifier."; continue; }
@@ -86,7 +87,7 @@ while IFS="$(printf '\t')" read -r filename name identifier version target; do
  echo
  echo "$name ($version), Blueprint target $target"
  answer=y
- if [[ "$all" -eq 0 ]]; then read -r -p "Install? [y/N/a=all/q=quit]: " answer; fi
+ if [[ "$all" -eq 0 ]]; then read -r -p "Install? [y/N/a=all/q=quit]: " answer </dev/tty; fi
  answer="$(echo "$answer" | tr '[:upper:]' '[:lower:]')"
  case "$answer" in q) break ;; a) all=1 ;; y) ;; *) echo "Skipped."; continue ;; esac
  dest="$PANEL_DIR/$filename"
