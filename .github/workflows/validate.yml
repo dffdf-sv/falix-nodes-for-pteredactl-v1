@@ -42,6 +42,7 @@ jobs:
           grep -F "vanilla|sponge" theme/subdomain-manager.js
           grep -F 'id="srv-preview"' theme/subdomain-manager.js
           grep -F "button.dataset.srvHost" theme/subdomain-manager.js
+          grep -F 'hostName.replace(/^\.+|\.+$/g' theme/subdomain-manager.js
       - name: Check theme asset
         run: test -s theme/falix-inspired.css
       - name: Verify installer references its theme
