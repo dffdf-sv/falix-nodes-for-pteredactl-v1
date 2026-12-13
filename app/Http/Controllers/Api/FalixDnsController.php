@@ -357,13 +357,9 @@ class FalixDnsController extends Controller
         $this->admin($request);
         $provider = $request->query('provider', 'dynu');
         try {
-            if ($provider === 'dynu') {
-                $data = $this->dynu($this->credentials('dynu'), 'GET', '/dns');
-                return response()->json(['zones' => $this->providerZones('dynu')]);
-            }
-            if ($provider === 'cloudns') {
-                $data = $this->cloudns($this->credentials('cloudns'), 'list-zones', ['page' => 1, 'rows-per-page' => 100]);
-                return response()->json(['zones' => $this->providerZones('cloudns')]);
+            if ($provider === 'dynu' || $provider === 'cloudns') {
+                // providerZones performs the provider request and normalisation.
+                return response()->json(['zones' => $this->providerZones($provider)]);
             }
             return response()->json(['message' => 'Unknown DNS provider.'], 422);
         } catch (\Throwable $e) { report($e); return response()->json(['message' => $e->getMessage()], 502); }
@@ -516,13 +512,12 @@ class FalixDnsController extends Controller
         $this->admin($request);
         $data = $request->validate(['provider'=>'required|in:dynu,cloudns','zone'=>'required|string|max:253','zone_id'=>'nullable|string|max:80']);
         try {
-            if ($data['provider'] === 'dynu') {
-                $id = $data['zone_id'] ?: $data['zone'];
-                $records = $this->dynu($this->credentials('dynu'), 'GET', '/dns/'.rawurlencode($id).'/record');
-                return response()->json(['records' => $records]);
-            }
-            $records = $this->cloudns($this->credentials('cloudns'), 'list-records', ['domain-name'=>$data['zone'], 'page'=>1, 'rows-per-page'=>100]);
-            return response()->json(['records' => $records]);
+            $id = $data['provider'] === 'dynu'
+                ? ($data['zone_id'] ?: $data['zone'])
+                : $data['zone'];
+            return response()->json([
+                'records' => $this->providerRecords($data['provider'], $id, $data['zone']),
+            ]);
         } catch (\Throwable $e) { report($e); return response()->json(['message'=>$e->getMessage()], 502); }
     }
 
@@ -532,7 +527,10 @@ class FalixDnsController extends Controller
         $data = $request->validate([
             'provider'=>'required|in:dynu,cloudns','zone'=>'required|string|max:253','zone_id'=>'nullable|string|max:80',
             'host'=>'required|string|max:253','type'=>'required|in:A,AAAA,CNAME,TXT,MX,SRV','value'=>'required|string|max:2000',
-            'ttl'=>'nullable|integer|min:30|max:2592000','priority'=>'nullable|integer|min:0|max:65535',
+            'ttl'=>'nullable|integer|min:30|max:2592000',
+            'priority'=>'required_if:type,SRV|nullable|integer|min:0|max:65535',
+            'weight'=>'required_if:type,SRV|nullable|integer|min:0|max:65535',
+            'port'=>'required_if:type,SRV|nullable|integer|min:1|max:65535',
         ]);
         if (!preg_match('/^(?:@|\\*|[A-Za-z0-9_-]+(?:\\.[A-Za-z0-9_-]+)*)$/', $data['host'])) return response()->json(['message'=>'Invalid host name.'], 422);
         try {
@@ -543,13 +541,19 @@ class FalixDnsController extends Controller
                 elseif ($data['type']==='AAAA') $body['ipv6Address']=$data['value'];
                 elseif ($data['type']==='CNAME') $body['hostname']=$data['value'];
                 elseif ($data['type']==='TXT') $body['text']=$data['value'];
-                else $body['text']=$data['value'];
-                if (isset($data['priority'])) $body['priority']=$data['priority'];
+                elseif ($data['type']==='SRV') {
+                    $body['host'] = rtrim($data['value'], '.');
+                    $body['priority'] = (int) $data['priority'];
+                    $body['weight'] = (int) $data['weight'];
+                    $body['port'] = (int) $data['port'];
+                } else $body['text']=$data['value'];
                 $result=$this->dynu($this->credentials('dynu'),'POST','/dns/'.rawurlencode($id).'/record',$body);
             } else {
                 [$result] = $this->cloudnsAddRecord($this->credentials('cloudns'), [
                     'domain-name'=>$data['zone'],'host'=>$data['host'],'type'=>$data['type'],'record'=>$data['value'],
                     'priority'=>$data['priority'] ?? 0,
+                    'weight'=>$data['weight'] ?? 0,
+                    'port'=>$data['port'] ?? 0,
                 ], (int) ($data['ttl'] ?? 30));
             }
             return response()->json(['success'=>true,'result'=>$result],201);
@@ -661,9 +665,28 @@ class FalixDnsController extends Controller
             ]);
         }
 
-        $items = $data['records'] ?? $data;
+        // Dynu v2 returns DNS records in "dnsRecords", not "records".
+        // Keep the other envelopes for ClouDNS and older provider responses.
+        $items = $provider === 'dynu'
+            ? ($data['dnsRecords'] ?? $data['records'] ?? $data['data'] ?? $data)
+            : ($data['records'] ?? $data['data'] ?? $data);
+
+        foreach (['dnsRecords', 'records', 'data'] as $key) {
+            if (is_array($items) && isset($items[$key]) && is_array($items[$key])) {
+                $items = $items[$key];
+                break;
+            }
+        }
+
         if (!is_array($items)) return [];
-        if (!array_is_list($items)) $items = array_values($items);
+        if (!array_is_list($items)) {
+            if (isset($items['recordType']) || isset($items['record_type']) || isset($items['type'])) {
+                $items = [$items];
+            } else {
+                $items = array_values($items);
+            }
+        }
+
         return array_values(array_filter($items, 'is_array'));
     }
 
@@ -1226,7 +1249,9 @@ class FalixDnsController extends Controller
                 elseif ($type === 'CNAME') $body['hostname'] = rtrim($data['value'], '.');
                 elseif ($type === 'TXT') $body['text'] = $data['value'];
                 else {
-                    $body['target'] = rtrim($data['value'], '.');
+                    // Match the Dynu v2 SRV shape used by managed subdomains:
+                    // "host" is the SRV target; "port" stays a separate integer.
+                    $body['host'] = rtrim($data['value'], '.');
                     $body['priority'] = (int) $data['priority'];
                     $body['weight'] = (int) $data['weight'];
                     $body['port'] = (int) $data['port'];
@@ -1269,8 +1294,6 @@ class FalixDnsController extends Controller
                 'remote_id' => $remoteId,
             ];
             $this->writeConfig($config);
-            $aliasRollback = null;
-
             return response()->json(['success' => true, 'record' => [
                 'key' => $key,
                 'fqdn' => $host . '.' . $zone,
