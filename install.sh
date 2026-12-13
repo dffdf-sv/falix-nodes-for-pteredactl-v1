@@ -7,7 +7,10 @@ REPO_RAW="https://raw.githubusercontent.com/dffdf-sv/falix-nodes-for-pteredactl-
 UPSTREAM_INSTALLER="https://pterodactyl-installer.se"
 DEFAULT_PANEL_DIR="/var/www/pterodactyl"
 THEME_ID="falix-inspired"
-THEME_VERSION="1.6.0"
+THEME_VERSION="1.7.0"
+MODRINTH_BROWSER_VERSION="v1.2.3"
+MODRINTH_BROWSER_URL="https://github.com/fernsehheft/BluePrint-Free-Plugins-Extension/releases/download/v1.2.3/modrinthbrowser.blueprint"
+MODRINTH_BROWSER_SHA256="5b8c29d5b5d6802fa28190c338a2f5ddc03124cb20e5ff0c64b2633df7a11b22"
 
 RED='\033[31m'
 GREEN='\033[32m'
@@ -107,7 +110,8 @@ PY
 }
 
 install_theme() {
-    local wrapper admin assets css tmp_css tmp_js tmp_route tmp_controller tmp_dns_route tmp_dns_controller tmp_dns_js link_url script_url api_routes controller_dir route_file controller_file dns_route dns_controller
+    local wrapper admin assets css tmp_css tmp_dns_route tmp_dns_controller tmp_dns_js link_url api_routes controller_dir dns_route dns_controller
+    local legacy_modrinth_js legacy_modrinth_route legacy_modrinth_controller
 
     [[ -f "$PANEL_DIR/artisan" ]] || fail "No Laravel artisan file found in $PANEL_DIR."
     [[ -f "$PANEL_DIR/.env" ]] || fail "No .env file found in $PANEL_DIR."
@@ -120,7 +124,6 @@ install_theme() {
     assets="$PANEL_DIR/public/themes"
     css="$assets/$THEME_ID.css"
     link_url="/themes/$THEME_ID.css?v=$THEME_VERSION"
-    script_url="/themes/modrinth-manager.js?v=$THEME_VERSION"
     dns_script_url="/themes/subdomain-manager.js?v=$THEME_VERSION"
     dns_route="$PANEL_DIR/routes/falix-dns.php"
     # Pterodactyl v1 uses api-client.php / api-application.php rather than api.php.
@@ -134,8 +137,9 @@ install_theme() {
     fi
     controller_dir="$PANEL_DIR/app/Http/Controllers/Api"
     dns_controller="$controller_dir/FalixDnsController.php"
-    route_file="$PANEL_DIR/routes/falix-modrinth.php"
-    controller_file="$controller_dir/FalixModrinthController.php"
+    legacy_modrinth_js="$assets/modrinth-manager.js"
+    legacy_modrinth_route="$PANEL_DIR/routes/falix-modrinth.php"
+    legacy_modrinth_controller="$controller_dir/FalixModrinthController.php"
     [[ -f "$api_routes" ]] || fail "The Pterodactyl API routes file was not found."
 
     mkdir -p "$assets"
@@ -144,8 +148,9 @@ install_theme() {
     [[ -f "$wrapper.falix-theme.bak" ]] || cp -a "$wrapper" "$wrapper.falix-theme.bak"
     [[ -f "$admin.falix-theme.bak" ]] || cp -a "$admin" "$admin.falix-theme.bak"
     [[ -f "$api_routes.falix-theme.bak" ]] || cp -a "$api_routes" "$api_routes.falix-theme.bak"
-    if [[ -f "$route_file" && ! -f "$route_file.falix-theme.bak" ]]; then cp -a "$route_file" "$route_file.falix-theme.bak"; fi
-    if [[ -f "$controller_file" && ! -f "$controller_file.falix-theme.bak" ]]; then cp -a "$controller_file" "$controller_file.falix-theme.bak"; fi
+    if [[ -f "$legacy_modrinth_js" && ! -f "$legacy_modrinth_js.falix-theme.bak" ]]; then cp -a "$legacy_modrinth_js" "$legacy_modrinth_js.falix-theme.bak"; fi
+    if [[ -f "$legacy_modrinth_route" && ! -f "$legacy_modrinth_route.falix-theme.bak" ]]; then cp -a "$legacy_modrinth_route" "$legacy_modrinth_route.falix-theme.bak"; fi
+    if [[ -f "$legacy_modrinth_controller" && ! -f "$legacy_modrinth_controller.falix-theme.bak" ]]; then cp -a "$legacy_modrinth_controller" "$legacy_modrinth_controller.falix-theme.bak"; fi
     if [[ -f "$dns_route" && ! -f "$dns_route.falix-theme.bak" ]]; then cp -a "$dns_route" "$dns_route.falix-theme.bak"; fi
     if [[ -f "$dns_controller" && ! -f "$dns_controller.falix-theme.bak" ]]; then cp -a "$dns_controller" "$dns_controller.falix-theme.bak"; fi
     if [[ -f "$css" && ! -f "$css.falix-theme.bak" ]]; then
@@ -157,22 +162,7 @@ install_theme() {
     install -m 0644 "$tmp_css" "$css"
     rm -f "$tmp_css"
 
-    tmp_js="$(mktemp)"
-    download_file "$REPO_RAW/theme/modrinth-manager.js" "$tmp_js"
-    install -m 0644 "$tmp_js" "$assets/modrinth-manager.js"
-    rm -f "$tmp_js"
-
-    tmp_route="$(mktemp)"
-    download_file "$REPO_RAW/routes/falix-modrinth.php" "$tmp_route"
-    install -m 0644 "$tmp_route" "$route_file"
-    rm -f "$tmp_route"
-
     mkdir -p "$controller_dir"
-    tmp_controller="$(mktemp)"
-    download_file "$REPO_RAW/app/Http/Controllers/Api/FalixModrinthController.php" "$tmp_controller"
-    install -m 0644 "$tmp_controller" "$controller_file"
-    rm -f "$tmp_controller"
-
     tmp_dns_route="$(mktemp)"
     download_file "$REPO_RAW/routes/falix-dns.php" "$tmp_dns_route"
     install -m 0644 "$tmp_dns_route" "$dns_route"
@@ -189,33 +179,28 @@ install_theme() {
     rm -f "$tmp_dns_js"
 
     python3 - "$api_routes" <<'PY'
-import pathlib, sys
-path = pathlib.Path(sys.argv[1])
-content = path.read_text()
-require = "require_once __DIR__ . '/falix-modrinth.php';\nrequire_once __DIR__ . '/falix-dns.php';"
-if require not in content:
-    content = content.rstrip() + "\n\n// Falix Modrinth metadata proxy\n" + require + "\n"
-path.write_text(content)
-PY
-
-    python3 - "$wrapper" "$script_url" <<'PY'
 import pathlib, re, sys
 path = pathlib.Path(sys.argv[1])
 content = path.read_text()
-marker = "<!-- Falix Modrinth mod manager -->"
-script = '<script defer src="' + sys.argv[2] + '"></script>'
-pattern = re.compile(r'(?m)^[ \t]*<!-- Falix Modrinth mod manager -->[ \t]*\n[ \t]*<script defer src="/themes/modrinth-manager\.js[^"]*"></script>')
-old = re.compile(r'<script defer src="/themes/modrinth-manager\.js[^"]*"></script>')
-if pattern.search(content):
-    content = pattern.sub(lambda _: "        " + marker + "\n        " + script, content, count=1)
-elif old.search(content):
-    content = old.sub(lambda _: marker + "\n        " + script, content, count=1)
-else:
-    if "</head>" not in content:
-        raise SystemExit("Cannot safely install Modrinth manager script in " + str(path))
-    content = content.replace("</head>", "        " + marker + "\n        " + script + "\n    </head>", 1)
+content = re.sub(r"(?m)^[ \t]*// Falix Modrinth metadata proxy[ \t]*\n?", "", content)
+content = re.sub(r"(?m)^[ \t]*require_once __DIR__ \. '/falix-modrinth\.php';[ \t]*\n?", "", content)
+dns_require = "require_once __DIR__ . '/falix-dns.php';"
+if dns_require not in content:
+    content = content.rstrip() + "\n\n// Falix Networking routes\n" + dns_require + "\n"
 path.write_text(content)
 PY
+
+    python3 - "$wrapper" <<'PY'
+import pathlib, re, sys
+path = pathlib.Path(sys.argv[1])
+content = path.read_text()
+content = re.sub(r'(?m)^[ \t]*<!-- Falix Modrinth mod manager -->[ \t]*\n?', '', content)
+content = re.sub(r'<script\s+defer\s+src="/themes/modrinth-manager\.js[^"]*"></script>', '', content)
+path.write_text(content)
+PY
+
+    # Remove the retired custom Modrinth manager after preserving one-time backups.
+    rm -f "$legacy_modrinth_js" "$legacy_modrinth_route" "$legacy_modrinth_controller"
 
     python3 - "$wrapper" "$dns_script_url" <<'PY'
 import pathlib, re, sys
@@ -310,11 +295,14 @@ PY
 
     grep -Fq "$dns_script_url" "$wrapper" || fail "Networking page script was not added to the panel wrapper."
     test -s "$assets/subdomain-manager.js" || fail "Networking page script is missing from public/themes."
+    if grep -Eq 'modrinth-manager\.js|falix-modrinth\.php' "$wrapper" "$api_routes"; then
+        fail "Legacy custom Modrinth integration references remain in the panel templates or API routes."
+    fi
 
-    chown root:root "$css" "$assets/modrinth-manager.js" "$assets/subdomain-manager.js" "$dns_route" "$dns_controller"
-    chmod 0644 "$css" "$assets/modrinth-manager.js" "$assets/subdomain-manager.js" "$dns_route" "$dns_controller"
+    chown root:root "$css" "$assets/subdomain-manager.js" "$dns_route" "$dns_controller"
+    chmod 0644 "$css" "$assets/subdomain-manager.js" "$dns_route" "$dns_controller"
     cd "$PANEL_DIR"
-    command -v composer >/dev/null 2>&1 || fail "Composer CLI is required to register the Networking and Modrinth API controllers."
+    command -v composer >/dev/null 2>&1 || fail "Composer CLI is required to register the Networking API controller."
     composer dump-autoload --no-interaction --optimize
     php artisan view:clear
     php artisan config:clear
@@ -368,8 +356,19 @@ PY
         rm -f "$css"
     fi
     rm -f "$assets/modrinth-manager.js" "$assets/subdomain-manager.js"
+    rm -f "$PANEL_DIR/routes/falix-modrinth.php" "$PANEL_DIR/app/Http/Controllers/Api/FalixModrinthController.php"
     if [[ -n "$api_routes" && -f "$api_routes.falix-theme.bak" ]]; then
         cp -a "$api_routes.falix-theme.bak" "$api_routes"
+        python3 - "$api_routes" <<'PY'
+import pathlib, re, sys
+path = pathlib.Path(sys.argv[1])
+content = path.read_text()
+content = re.sub(r"(?m)^[ 	]*// Falix Modrinth metadata proxy[ 	]*
+?", "", content)
+content = re.sub(r"(?m)^[ 	]*require_once __DIR__ . '/falix-modrinth.php';[ 	]*
+?", "", content)
+path.write_text(content)
+PY
     fi
     if [[ -f "$PANEL_DIR/routes/falix-modrinth.php.falix-theme.bak" ]]; then
         cp -a "$PANEL_DIR/routes/falix-modrinth.php.falix-theme.bak" "$PANEL_DIR/routes/falix-modrinth.php"
@@ -508,6 +507,60 @@ restore_panel() {
     success "Panel restore process finished. Check any KEPT messages above before deleting anything manually."
 }
 
+install_modrinth_browser() {
+    local tmp package node_major status
+
+    choose_panel_dir
+    [[ -f "$PANEL_DIR/artisan" && -f "$PANEL_DIR/.env" ]] || fail "A valid Pterodactyl panel was not found at $PANEL_DIR."
+    [[ -f "$PANEL_DIR/vendor/autoload.php" ]] || fail "Panel Composer dependencies are missing."
+    command -v blueprint >/dev/null 2>&1 || fail "Blueprint is not installed. Install the official Blueprint framework first."
+    command -v node >/dev/null 2>&1 || fail "Node.js 22 or newer is required."
+    node_major="$(node -p 'Number(process.versions.node.split(".")[0])' 2>/dev/null || printf '0')"
+    [[ "$node_major" =~ ^[0-9]+$ ]] || fail "Could not detect Node.js version."
+    (( node_major >= 22 )) || fail "Modrinth Browser requires Node.js 22+. Found Node.js major version $node_major."
+
+    if ! confirm "Install upstream Modrinth Browser $MODRINTH_BROWSER_VERSION as a separate Blueprint Plugins page?"; then
+        info "Cancelled."
+        return 0
+    fi
+
+    package="$PANEL_DIR/modrinthbrowser.blueprint"
+    tmp="$(mktemp)"
+    download_file "$MODRINTH_BROWSER_URL" "$tmp"
+    if ! printf '%s  %s\n' "$MODRINTH_BROWSER_SHA256" "$tmp" | sha256sum --check --status; then
+        rm -f "$tmp"
+        fail "Modrinth Browser checksum mismatch; package was not installed."
+    fi
+    if [[ -f "$package" ]]; then
+        cp -a "$package" "$package.previous"
+    fi
+    install -m 0644 "$tmp" "$package"
+    rm -f "$tmp"
+
+    cd "$PANEL_DIR"
+    if blueprint -i modrinthbrowser.blueprint; then
+        php artisan optimize:clear
+        success "Upstream Modrinth Browser $MODRINTH_BROWSER_VERSION installed. This is separate from the retired Falix Modrinth Mods manager."
+    else
+        status=$?
+        fail "Blueprint installation failed with exit code $status. The verified package remains at $package."
+    fi
+}
+
+remove_modrinth_browser() {
+    choose_panel_dir
+    [[ -f "$PANEL_DIR/artisan" && -f "$PANEL_DIR/.env" ]] || fail "A valid Pterodactyl panel was not found at $PANEL_DIR."
+    command -v blueprint >/dev/null 2>&1 || fail "Blueprint CLI was not found."
+    if ! confirm "Remove the upstream Modrinth Browser Plugins page?"; then
+        info "Cancelled."
+        return 0
+    fi
+    cd "$PANEL_DIR"
+    blueprint -remove modrinthbrowser.blueprint
+    php artisan optimize:clear
+    success "Upstream Modrinth Browser was removed."
+}
+
 show_menu() {
     clear 2>/dev/null || true
     printf '%b\n\n' "$CYAN"
@@ -519,6 +572,8 @@ show_menu() {
     printf '  3) Skip installation — theme an existing Panel\n'
     printf '  4) Restore Panel (remove imported eggs and theme)\n'
     printf '  5) Import official eggs into their matching nests\n'
+    printf '  6) Install/update Modrinth Plugins (official Blueprint extension)\n'
+    printf '  7) Remove Modrinth Plugins extension\n'
     printf '  0) Exit\n\n'
     read -r -p 'Select an option: ' choice </dev/tty
 
@@ -528,6 +583,8 @@ show_menu() {
         3) theme_existing_panel ;;
         4) restore_panel ;;
         5) download_egg_catalogues ;;
+        6) install_modrinth_browser ;;
+        7) remove_modrinth_browser ;;
         0) exit 0 ;;
         *) error "Invalid menu selection." ;;
     esac
