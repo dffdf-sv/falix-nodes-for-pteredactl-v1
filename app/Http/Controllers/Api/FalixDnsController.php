@@ -986,7 +986,10 @@ class FalixDnsController extends Controller
 
     public function repairNetworkSubdomainSrv(Request $request, string $subdomainKey)
     {
-        $data = $request->validate(['server' => 'required|string|max:64']);
+        $data = $request->validate([
+            'server' => 'required|string|max:64',
+            'srv_host' => ['nullable', 'string', 'max:80', 'regex:/^_[A-Za-z0-9-]{1,62}\\._(?:tcp|udp)$/i'],
+        ]);
         $server = $this->networkServer($request, $data['server']);
         $config = $this->readConfig();
         $domain = $config['server_subdomains'][$server->uuid][$subdomainKey] ?? null;
@@ -1002,15 +1005,29 @@ class FalixDnsController extends Controller
 
             abort_unless($allocation, 422, 'The original allocation is no longer attached to this server.');
 
+            $credentials = $this->credentials('dynu');
+            $previousSrvHost = strtolower((string) ($domain['srv_host'] ?? ''));
+            $srvHost = strtolower(trim((string) ($data['srv_host'] ?? ($domain['srv_host'] ?? '_minecraft._tcp')), '.'));
             $verified = $this->dynuEnsureSrvRecord(
-                $this->credentials('dynu'),
+                $credentials,
                 (string) $domain['remote_id'],
-                (string) ($domain['srv_host'] ?? '_minecraft._tcp'),
+                $srvHost,
                 (string) $domain['fqdn'],
                 (int) $allocation->port,
                 (int) ($domain['ttl'] ?? 30)
             );
 
+            // Replace the obsolete protocol record only after the new record is confirmed.
+            if ($previousSrvHost !== '' && $previousSrvHost !== $srvHost) {
+                foreach ($this->dynuSrvRecords($credentials, (string) $domain['remote_id']) as $oldRecord) {
+                    $oldNode = strtolower(trim((string) ($oldRecord['nodeName'] ?? $oldRecord['node_name'] ?? ''), '.'));
+                    $oldId = $oldRecord['id'] ?? $oldRecord['recordId'] ?? $oldRecord['record_id'] ?? null;
+                    if ($oldNode === $previousSrvHost && $oldId) {
+                        $this->dynu($credentials, 'DELETE', '/dns/' . rawurlencode((string) $domain['remote_id']) . '/record/' . rawurlencode((string) $oldId));
+                    }
+                }
+            }
+            $config['server_subdomains'][$server->uuid][$subdomainKey]['srv_host'] = $srvHost;
             $config['server_subdomains'][$server->uuid][$subdomainKey]['port'] = (int) $allocation->port;
             $config['server_subdomains'][$server->uuid][$subdomainKey]['srv_record_id'] = $verified['id'];
             $config['server_subdomains'][$server->uuid][$subdomainKey]['srv_verified_port'] = $verified['port'];

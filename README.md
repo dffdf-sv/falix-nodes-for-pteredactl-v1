@@ -109,3 +109,6 @@ This project does **not** yet implement a separate Falix-style hosting business 
 
 
 **Dynu SRV fix (v1.5.1):** Dynu v2 record lists use the `dnsRecords` response array. The integration now parses that exact envelope, sends explicit JSON request bodies, checks Dynu's API-level `statusCode`, updates the matching record by ID, and verifies the stored `port` and `host` values. A single-server SRV record uses weight 0.
+
+
+**Minecraft Java connection:** Java server eggs always use `_minecraft._tcp`; a separate Geyser/Bedrock allocation on UDP 19132 no longer changes the Java SRV protocol. If both 25565 and 19132 allocations exist, the Java allocation (25565) is selected automatically, while explicit Bedrock/Geyser eggs use UDP. Repairing a managed hostname updates its service name and removes the obsolete UDP SRV entry after the TCP record is verified. Players enter the hostname without `:port`.
