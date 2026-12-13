@@ -3,13 +3,15 @@ set -Eeuo pipefail
 PANEL_DIR="$(printenv PANEL_DIR || printf /var/www/pterodactyl)"
 DEFAULT_BUNDLE_URL="https://raw.githubusercontent.com/dffdf-sv/falix-nodes-for-pteredactl-v1/main/assets/blueprint-bundle.zip"
 EXPECTED_SHA256="9d9400a3970da6173fb42be7b2e01f23d2f20c19f9a747092fae7e27575bfef9"
-SOURCE="$1"
-if [[ -z "$SOURCE" ]]; then SOURCE="$DEFAULT_BUNDLE_URL"; fi
+SOURCE=""
+if [[ "$#" -gt 0 ]]; then SOURCE="$1"; else SOURCE="$DEFAULT_BUNDLE_URL"; fi
 die(){ echo "ERROR: $*" >&2; exit 1; }
 [[ "$EUID" -eq 0 ]] || die "Run with sudo."
 [[ -f "$PANEL_DIR/artisan" && -f "$PANEL_DIR/.env" ]] || die "Panel missing."
 command -v blueprint >/dev/null 2>&1 || die "Install official Blueprint first."
 command -v python3 >/dev/null 2>&1 || die "python3 missing."
+command -v curl >/dev/null 2>&1 || die "curl missing."
+command -v sha256sum >/dev/null 2>&1 || die "sha256sum missing."
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 if [[ "$SOURCE" == https://* ]]; then
