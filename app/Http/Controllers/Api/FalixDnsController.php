@@ -1073,48 +1073,27 @@ class FalixDnsController extends Controller
             }
 
             $allocationId = (int) ($domain['allocation_id'] ?? 0);
-            $hasManagedAlias = array_key_exists('previous_ip_alias', $domain);
-            $previousIpAlias = $domain['previous_ip_alias'] ?? null;
-
             unset($config['server_subdomains'][$server->uuid][$subdomainKey]);
 
-            // Compress alias history when an older managed hostname is deleted
-            // while a newer managed hostname still uses this allocation.
-            if ($allocationId > 0 && isset($config['server_subdomains'][$server->uuid])) {
-                foreach ($config['server_subdomains'][$server->uuid] as &$otherDomain) {
-                    if ((int) ($otherDomain['allocation_id'] ?? 0) === $allocationId
-                        && array_key_exists('previous_ip_alias', $otherDomain)
-                        && strcasecmp((string) ($otherDomain['previous_ip_alias'] ?? ''), (string) $domain['fqdn']) === 0) {
-                        $otherDomain['previous_ip_alias'] = $previousIpAlias;
-                    }
-                }
-                unset($otherDomain);
-            }
-
-            // Restore only when the alias still equals the hostname managed here.
-            // If an administrator changed it manually, leave that newer value alone.
-            if ($allocationId > 0 && $hasManagedAlias) {
+            // Clear the IP Alias when the deleted hostname is still the alias.
+            // If an administrator has changed it manually, preserve that value.
+            $aliasCleared = false;
+            if ($allocationId > 0) {
                 $allocation = Allocation::query()
                     ->where('id', $allocationId)
                     ->where('server_id', $server->id)
                     ->first();
 
                 if ($allocation && strcasecmp((string) $allocation->ip_alias, (string) $domain['fqdn']) === 0) {
-                    $restoreAlias = $previousIpAlias;
-                    foreach (($config['server_subdomains'][$server->uuid] ?? []) as $otherDomain) {
-                        if ((int) ($otherDomain['allocation_id'] ?? 0) === $allocationId) {
-                            $restoreAlias = $otherDomain['fqdn'] ?? $restoreAlias;
-                        }
-                    }
-
-                    $allocation->forceFill(['ip_alias' => $restoreAlias ?: null])->save();
+                    $allocation->forceFill(['ip_alias' => null])->save();
+                    $aliasCleared = true;
                 }
             }
 
             if (empty($config['server_subdomains'][$server->uuid])) unset($config['server_subdomains'][$server->uuid]);
             $this->writeConfig($config);
 
-            return response()->json(['success' => true, 'alias_restored' => $hasManagedAlias]);
+            return response()->json(['success' => true, 'alias_cleared' => $aliasCleared]);
         } catch (\Throwable $e) {
             report($e);
             return response()->json(['message' => $e->getMessage()], 502);

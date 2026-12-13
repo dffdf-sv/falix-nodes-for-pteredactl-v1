@@ -112,3 +112,6 @@ This project does **not** yet implement a separate Falix-style hosting business 
 
 
 **Minecraft Java connection:** Java server eggs always use `_minecraft._tcp`; a separate Geyser/Bedrock allocation on UDP 19132 no longer changes the Java SRV protocol. If both 25565 and 19132 allocations exist, the Java allocation (25565) is selected automatically, while explicit Bedrock/Geyser eggs use UDP. Repairing a managed hostname updates its service name and removes the obsolete UDP SRV entry after the TCP record is verified. Players enter the hostname without `:port`.
+
+
+**IP Alias deletion behavior (v1.5.4):** Deleting a managed Dynu subdomain clears the selected allocation's IP Alias instead of restoring a previous alias. It only clears the field when it still matches the deleted hostname, preserving any manual alias change.
