@@ -283,7 +283,9 @@ class FalixDnsController extends Controller
     {
         if ($provider === 'dynu') {
             $data = $this->dynu($this->credentials('dynu'), 'GET', '/dns/toplevel');
-            $items = $data['domains'] ?? $data['topLevelDomains'] ?? $data['top-level-domains'] ?? $data['toplevel'] ?? $data['data'] ?? $data;
+            $items = $data['topLevels'] ?? $data['top_levels'] ?? $data['topLevelDomains'] ?? $data['top-level-domains'] ?? $data['toplevels'] ?? $data['toplevel'] ?? $data['domains'] ?? $data['data'] ?? $data;
+            if (is_array($items) && isset($items['data']) && is_array($items['data'])) $items = $items['data'];
+            if (is_array($items) && isset($items['topLevels']) && is_array($items['topLevels'])) $items = $items['topLevels'];
         } elseif ($provider === 'cloudns') {
             return $this->cloudnsMasterBases();
         } else {
@@ -560,11 +562,11 @@ class FalixDnsController extends Controller
     public function networkBases(Request $request)
     {
         $provider = $request->query('provider', 'dynu');
-        abort_unless(in_array($provider, ['dynu', 'cloudns'], true), 422, 'Unknown DNS provider.');
+        abort_unless($provider === 'dynu', 422, 'Only Dynu subdomain registration is enabled.');
 
         try {
             $config = $this->readConfig();
-            $allowed = array_map('strtolower', $config['allowed_bases'][$provider] ?? []);
+            $allowed = array_map('strtolower', $config['allowed_bases']['dynu'] ?? []);
             if (empty($allowed)) {
                 return response()->json(['bases' => [], 'message' => 'No domain suffixes or ClouDNS master zones have been enabled by the panel administrator yet.']);
             }
@@ -605,7 +607,7 @@ class FalixDnsController extends Controller
     {
         $data = $request->validate([
             'server' => 'required|string|max:64',
-            'provider' => 'required|in:dynu,cloudns',
+            'provider' => 'required|in:dynu',
             'base' => 'required|string|max:253',
             'name' => 'required|string|max:63',
             'allocation_id' => 'required|integer|min:1',
@@ -618,7 +620,7 @@ class FalixDnsController extends Controller
         $name = strtolower(trim($data['name']));
         $srvHost = strtolower(trim($data['srv_host']));
 
-        abort_unless(preg_match('/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/', $name), 422, 'Enter one hostname label only, such as play or survival.');
+        abort_unless(preg_match('/^[a-z0-9](?:[a-z0-9-]{0,17}[a-z0-9])?$/', $name), 422, 'Enter one Dynu hostname label of 1–19 letters, numbers or hyphens.');
         abort_unless(preg_match('/^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/', $base), 422, 'Invalid provider domain suffix or master zone.');
 
         $config = $this->readConfig();
@@ -773,12 +775,8 @@ class FalixDnsController extends Controller
         abort_unless($domain && (int) ($domain['owner_id'] ?? 0) === (int) $server->owner_id, 404, 'Managed subdomain not found.');
 
         try {
-            if (($domain['provider'] ?? '') === 'dynu') {
-                abort_unless(!empty($domain['remote_id']), 409, 'The Dynu service ID is missing; refusing to guess which provider hostname to delete.');
-                $this->dynu($this->credentials('dynu'), 'DELETE', '/dns/' . rawurlencode($domain['remote_id']));
-            } else {
-                $this->cloudns($this->credentials('cloudns'), 'delete-cloud-domain', ['domain-name' => $domain['fqdn']]);
-            }
+            abort_unless(($domain['provider'] ?? '') === 'dynu' && !empty($domain['remote_id']), 409, 'The Dynu service ID is missing; refusing to guess which provider hostname to delete.');
+            $this->dynu($this->credentials('dynu'), 'DELETE', '/dns/' . rawurlencode($domain['remote_id']));
 
             unset($config['server_subdomains'][$server->uuid][$subdomainKey]);
             if (empty($config['server_subdomains'][$server->uuid])) unset($config['server_subdomains'][$server->uuid]);
