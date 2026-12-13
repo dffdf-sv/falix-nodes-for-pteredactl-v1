@@ -133,6 +133,163 @@ class FalixDnsController extends Controller
     }
 
     /**
+     * Normalize Dynu v2's DNS-record list response.
+     */
+    private function dynuSrvRecords(array $credentials, string $serviceId): array
+    {
+        $data = $this->dynu($credentials, 'GET', '/dns/' . rawurlencode($serviceId) . '/record');
+        $items = $data['records'] ?? $data['data'] ?? $data;
+
+        if (is_array($items) && isset($items['records']) && is_array($items['records'])) {
+            $items = $items['records'];
+        }
+        if (!is_array($items)) return [];
+        if (!array_is_list($items)) {
+            if (isset($items['recordType']) || isset($items['record_type']) || isset($items['type'])) {
+                $items = [$items];
+            } else {
+                $items = array_values($items);
+            }
+        }
+
+        return array_values(array_filter($items, static function ($record) {
+            return is_array($record)
+                && strtoupper((string) ($record['recordType'] ?? $record['record_type'] ?? $record['type'] ?? '')) === 'SRV';
+        }));
+    }
+
+    private function dynuSrvPort(array $record): ?int
+    {
+        if (array_key_exists('port', $record) && is_numeric($record['port'])) {
+            return (int) $record['port'];
+        }
+
+        // Dynu's SRV RDATA uses priority weight port target.
+        $content = (string) ($record['content'] ?? '');
+        if (preg_match('/^\s*\d+\s+\d+\s+(\d+)\s+\S+/', $content, $matches)) {
+            return (int) $matches[1];
+        }
+
+        return null;
+    }
+
+    /**
+     * Create a Dynu v2 SRV record or update the matching record in place.
+     * Dynu v2 uses "host" for the target hostname and a separate integer
+     * "port" field for the SRV port.
+     */
+    private function dynuEnsureSrvRecord(
+        array $credentials,
+        string $serviceId,
+        string $nodeName,
+        string $target,
+        int $port,
+        int $ttl
+    ): array {
+        abort_unless($port >= 1 && $port <= 65535, 422, 'The selected allocation port is invalid.');
+
+        $nodeName = strtolower(trim($nodeName, '.'));
+        $target = strtolower(rtrim(trim($target), '.'));
+        $records = $this->dynuSrvRecords($credentials, $serviceId);
+        $existing = null;
+
+        foreach ($records as $record) {
+            $recordNode = strtolower(trim((string) ($record['nodeName'] ?? $record['node_name'] ?? ''), '.'));
+            if ($recordNode === $nodeName) {
+                $existing = $record;
+                break;
+            }
+        }
+
+        $payload = [
+            'nodeName' => $nodeName,
+            'ttl' => $ttl,
+            'state' => true,
+            'host' => $target,
+            'priority' => 0,
+            'weight' => 5,
+            'port' => (int) $port,
+        ];
+
+        $recordId = $existing['id'] ?? $existing['recordId'] ?? $existing['record_id'] ?? null;
+        if ($recordId !== null && $recordId !== '') {
+            // Dynu v2 update endpoint: POST /dns/{id}/record/{dnsRecordId}
+            $result = $this->dynu(
+                $credentials,
+                'POST',
+                '/dns/' . rawurlencode($serviceId) . '/record/' . rawurlencode((string) $recordId),
+                $payload
+            );
+        } else {
+            // Dynu v2 create endpoint: POST /dns/{id}/record
+            $result = $this->dynu(
+                $credentials,
+                'POST',
+                '/dns/' . rawurlencode($serviceId) . '/record',
+                array_merge(['recordType' => 'SRV'], $payload)
+            );
+        }
+
+        $candidates = [];
+        if (is_array($result)) {
+            $candidates[] = $result;
+            foreach (['record', 'data', 'result'] as $key) {
+                if (isset($result[$key]) && is_array($result[$key])) {
+                    $candidates[] = $result[$key];
+                }
+            }
+        }
+
+        $verified = null;
+        foreach (array_merge($candidates, $this->dynuSrvRecords($credentials, $serviceId)) as $record) {
+            if (!is_array($record)) continue;
+
+            $type = strtoupper((string) ($record['recordType'] ?? $record['record_type'] ?? $record['type'] ?? 'SRV'));
+            $recordNode = strtolower(trim((string) ($record['nodeName'] ?? $record['node_name'] ?? ''), '.'));
+            $savedTarget = strtolower(rtrim((string) ($record['host'] ?? $record['target'] ?? ''), '.'));
+            $savedPort = $this->dynuSrvPort($record);
+
+            if ($type === 'SRV'
+                && ($recordNode === '' || $recordNode === $nodeName)
+                && $savedTarget === $target
+                && $savedPort === $port) {
+                $verified = $record;
+                break;
+            }
+        }
+
+        // If the response returned a record ID but the list did not include
+        // the changed record yet, query the individual Dynu record endpoint.
+        $recordId = $verified['id'] ?? $verified['recordId'] ?? $verified['record_id'] ?? $recordId;
+        if (!$verified && $recordId) {
+            $single = $this->dynu(
+                $credentials,
+                'GET',
+                '/dns/' . rawurlencode($serviceId) . '/record/' . rawurlencode((string) $recordId)
+            );
+            if (is_array($single)
+                && strtolower(rtrim((string) ($single['host'] ?? $single['target'] ?? ''), '.')) === $target
+                && $this->dynuSrvPort($single) === $port) {
+                $verified = $single;
+            }
+        }
+
+        if (!$verified) {
+            throw new \RuntimeException(
+                'Dynu did not save the SRV record with target ' . $target . ' and port ' . $port
+                . '. The API did not return those exact saved values, so this hostname was not marked ready.'
+            );
+        }
+
+        return [
+            'id' => $verified['id'] ?? $verified['recordId'] ?? $verified['record_id'] ?? $recordId,
+            'node_name' => $nodeName,
+            'target' => $target,
+            'port' => $port,
+        ];
+    }
+
+    /**
      * ClouDNS accepts a fixed set of TTLs starting at 60 seconds.
      * If an account rejects custom TTLs, retry with its common 1-hour default.
      */
@@ -598,6 +755,7 @@ class FalixDnsController extends Controller
                     'ip' => $domain['ip'],
                     'port' => $domain['port'],
                     'srv_host' => $domain['srv_host'],
+                    'srv_verified_port' => $domain['srv_verified_port'] ?? null,
                 ];
             }, $domains, array_keys($domains))),
         ]);
@@ -688,16 +846,14 @@ class FalixDnsController extends Controller
 
                     $cleanupProvider = 'dynu';
                     $cleanupFqdn = $fqdn;
-                    $this->dynu($credentials, 'POST', '/dns/' . rawurlencode($remoteId) . '/record', [
-                        'nodeName' => $srvHost,
-                        'recordType' => 'SRV',
-                        'ttl' => $ttl,
-                        'state' => true,
-                        'host' => $fqdn,
-                        'priority' => 0,
-                        'weight' => 5,
-                        'port' => (int) $allocation->port,
-                    ]);
+                    $srvRecord = $this->dynuEnsureSrvRecord(
+                        $credentials,
+                        $remoteId,
+                        $srvHost,
+                        $fqdn,
+                        (int) $allocation->port,
+                        $ttl
+                    );
                 } else {
                     $credentials = $this->credentials('cloudns');
                     $this->cloudns($credentials, 'add-cloud-domain', [
@@ -759,6 +915,8 @@ class FalixDnsController extends Controller
                     'allocation_id' => (int) $aliasAllocation->id,
                     'previous_ip_alias' => $previousIpAlias,
                     'srv_host' => $srvHost,
+                    'srv_record_id' => $srvRecord['id'] ?? null,
+                    'srv_verified_port' => $srvRecord['port'],
                     'ttl' => $ttl,
                 ];
                 $this->writeConfig($config);
@@ -793,9 +951,56 @@ class FalixDnsController extends Controller
                 'ip' => $ip,
                 'port' => (int) $aliasAllocation->port,
                 'srv_host' => $srvHost,
+                'srv_port' => $srvRecord['port'],
+                'srv_target' => $srvRecord['target'],
                 'alias_updated' => true,
                 'ttl' => $ttl,
             ], 201);
+        } catch (\Throwable $e) {
+            report($e);
+            return response()->json(['message' => $e->getMessage()], 502);
+        }
+    }
+
+    public function repairNetworkSubdomainSrv(Request $request, string $subdomainKey)
+    {
+        $data = $request->validate(['server' => 'required|string|max:64']);
+        $server = $this->networkServer($request, $data['server']);
+        $config = $this->readConfig();
+        $domain = $config['server_subdomains'][$server->uuid][$subdomainKey] ?? null;
+
+        abort_unless($domain && (int) ($domain['owner_id'] ?? 0) === (int) $server->owner_id, 404, 'Managed Dynu subdomain not found.');
+        abort_unless(($domain['provider'] ?? '') === 'dynu' && !empty($domain['remote_id']), 409, 'This is not a managed Dynu DNS service.');
+
+        try {
+            $allocation = Allocation::query()
+                ->where('id', (int) ($domain['allocation_id'] ?? 0))
+                ->where('server_id', $server->id)
+                ->first();
+
+            abort_unless($allocation, 422, 'The original allocation is no longer attached to this server.');
+
+            $verified = $this->dynuEnsureSrvRecord(
+                $this->credentials('dynu'),
+                (string) $domain['remote_id'],
+                (string) ($domain['srv_host'] ?? '_minecraft._tcp'),
+                (string) $domain['fqdn'],
+                (int) $allocation->port,
+                (int) ($domain['ttl'] ?? 30)
+            );
+
+            $config['server_subdomains'][$server->uuid][$subdomainKey]['port'] = (int) $allocation->port;
+            $config['server_subdomains'][$server->uuid][$subdomainKey]['srv_record_id'] = $verified['id'];
+            $config['server_subdomains'][$server->uuid][$subdomainKey]['srv_verified_port'] = $verified['port'];
+            $this->writeConfig($config);
+
+            return response()->json([
+                'success' => true,
+                'fqdn' => $domain['fqdn'],
+                'srv_hostname' => $verified['node_name'] . '.' . $domain['fqdn'],
+                'target' => $verified['target'],
+                'port' => $verified['port'],
+            ]);
         } catch (\Throwable $e) {
             report($e);
             return response()->json(['message' => $e->getMessage()], 502);

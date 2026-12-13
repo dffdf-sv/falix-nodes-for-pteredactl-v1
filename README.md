@@ -103,3 +103,6 @@ This project does **not** yet implement a separate Falix-style hosting business 
 - Take a VPS snapshot and database/file backup before changing a production panel.
 - Options 1/2 run the third-party community installer at https://pterodactyl-installer.se. Review its source and prompts before proceeding.
 - The theme and egg manager have not been tested against a live production host as part of this repository change. Use a test panel first.
+
+
+**Dynu SRV port handling:** The plugin uses Dynu v2 `host` as the target hostname and `port` as a separate integer SRV field. It updates an existing matching SRV record rather than blindly adding another one, reads the record back to verify target and port, and exposes a **Fix SRV / port** action for previously registered hostnames.

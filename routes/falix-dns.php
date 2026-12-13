@@ -18,6 +18,7 @@ Route::prefix('falix/dns')->middleware('throttle:30,1')->group(function () {
     Route::get('/network/bases', [FalixDnsController::class, 'networkBases']);
     Route::get('/network/subdomains', [FalixDnsController::class, 'networkSubdomains']);
     Route::post('/network/subdomains', [FalixDnsController::class, 'createNetworkSubdomain']);
+    Route::post('/network/subdomains/{subdomainKey}/srv', [FalixDnsController::class, 'repairNetworkSubdomainSrv']);
     Route::delete('/network/subdomains/{subdomainKey}', [FalixDnsController::class, 'deleteNetworkSubdomain']);
     Route::get('/network/records', [FalixDnsController::class, 'networkRecords']);
     Route::post('/network/records', [FalixDnsController::class, 'createNetworkRecord']);
