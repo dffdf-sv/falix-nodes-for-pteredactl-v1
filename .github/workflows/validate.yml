@@ -35,6 +35,13 @@ jobs:
           grep -F "'textData'" app/Http/Controllers/Api/FalixDnsController.php
           grep -F "'host'" app/Http/Controllers/Api/FalixDnsController.php
           grep -F "'port'" app/Http/Controllers/Api/FalixDnsController.php
+      - name: Verify SRV port handling
+        run: |
+          grep -F "function dynuSrvRecordMatches" app/Http/Controllers/Api/FalixDnsController.php
+          grep -F "'port' => (int) $port" app/Http/Controllers/Api/FalixDnsController.php
+          grep -F "vanilla|sponge" theme/subdomain-manager.js
+          grep -F 'id="srv-preview"' theme/subdomain-manager.js
+          grep -F "button.dataset.srvHost" theme/subdomain-manager.js
       - name: Check theme asset
         run: test -s theme/falix-inspired.css
       - name: Verify installer references its theme

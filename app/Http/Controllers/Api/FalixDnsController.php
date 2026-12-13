@@ -196,6 +196,22 @@ class FalixDnsController extends Controller
     }
 
     /**
+     * Verify every field that makes a Minecraft SRV record point to the right
+     * service and port. Dynu v2 returns nodeName, host and port for SRV records.
+     */
+    private function dynuSrvRecordMatches(array $record, string $nodeName, string $target, int $port): bool
+    {
+        $type = strtoupper((string) ($record['recordType'] ?? $record['record_type'] ?? $record['type'] ?? ''));
+        $recordNode = strtolower(trim((string) ($record['nodeName'] ?? $record['node_name'] ?? ''), '.'));
+        $savedTarget = strtolower(rtrim(trim((string) ($record['host'] ?? $record['target'] ?? '')), '.'));
+
+        return $type === 'SRV'
+            && $recordNode === $nodeName
+            && $savedTarget === $target
+            && $this->dynuSrvPort($record) === $port;
+    }
+
+    /**
      * Create a Dynu v2 SRV record or update the matching record in place.
      * Dynu v2 uses "host" for the target hostname and a separate integer
      * "port" field for the SRV port.
@@ -266,15 +282,7 @@ class FalixDnsController extends Controller
         foreach (array_merge($candidates, $this->dynuSrvRecords($credentials, $serviceId)) as $record) {
             if (!is_array($record)) continue;
 
-            $type = strtoupper((string) ($record['recordType'] ?? $record['record_type'] ?? $record['type'] ?? 'SRV'));
-            $recordNode = strtolower(trim((string) ($record['nodeName'] ?? $record['node_name'] ?? ''), '.'));
-            $savedTarget = strtolower(rtrim((string) ($record['host'] ?? $record['target'] ?? ''), '.'));
-            $savedPort = $this->dynuSrvPort($record);
-
-            if ($type === 'SRV'
-                && ($recordNode === '' || $recordNode === $nodeName)
-                && $savedTarget === $target
-                && $savedPort === $port) {
+            if ($this->dynuSrvRecordMatches($record, $nodeName, $target, $port)) {
                 $verified = $record;
                 break;
             }
@@ -290,8 +298,7 @@ class FalixDnsController extends Controller
                 '/dns/' . rawurlencode($serviceId) . '/record/' . rawurlencode((string) $recordId)
             );
             if (is_array($single)
-                && strtolower(rtrim((string) ($single['host'] ?? $single['target'] ?? ''), '.')) === $target
-                && $this->dynuSrvPort($single) === $port) {
+                && $this->dynuSrvRecordMatches($single, $nodeName, $target, $port)) {
                 $verified = $single;
             }
         }
