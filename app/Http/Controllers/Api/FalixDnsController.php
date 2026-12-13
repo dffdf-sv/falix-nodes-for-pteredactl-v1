@@ -762,7 +762,7 @@ class FalixDnsController extends Controller
                     'ttl' => $ttl,
                 ];
                 $this->writeConfig($config);
-            } catch (\\Throwable $persistError) {
+            } catch (\Throwable $persistError) {
                 try {
                     $freshAllocation = Allocation::query()
                         ->where('id', $allocation->id)
@@ -771,14 +771,14 @@ class FalixDnsController extends Controller
                     if ($freshAllocation && strcasecmp((string) $freshAllocation->ip_alias, $fqdn) === 0) {
                         $freshAllocation->forceFill(['ip_alias' => $previousIpAlias])->save();
                     }
-                } catch (\\Throwable $aliasRollbackError) {
+                } catch (\Throwable $aliasRollbackError) {
                     report($aliasRollbackError);
                 }
 
                 if ($remoteId) {
                     try {
                         $this->dynu($this->credentials('dynu'), 'DELETE', '/dns/' . rawurlencode($remoteId));
-                    } catch (\\Throwable $providerRollbackError) {
+                    } catch (\Throwable $providerRollbackError) {
                         report($providerRollbackError);
                     }
                 }
