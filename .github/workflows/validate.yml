@@ -61,7 +61,10 @@ jobs:
           grep -F 'Falix Subdomain Manager' install.sh
           grep -F 'install_modrinth_browser' install.sh
           grep -F 'scripts/install-blueprint-bundle.sh' README.md
-          ! grep -E 'modrinth-manager.js|falix-modrinth.php|FalixModrinthController' install.sh README.md
+          test ! -e theme/modrinth-manager.js
+          test ! -e routes/falix-modrinth.php
+          test ! -e app/Http/Controllers/Api/FalixModrinthController.php
+          grep -F 'rm -f "$legacy_modrinth_js" "$legacy_modrinth_route" "$legacy_modrinth_controller"' install.sh
       - name: Verify user Networking endpoints
         run: grep -F 'network/servers' routes/falix-dns.php
       - name: Verify installer invokes managed egg importer
