@@ -142,7 +142,7 @@ class FalixDnsController extends Controller
         return response()->json(['success' => true, 'dynu_configured' => !empty($config['dynu']['api_key']), 'cloudns_configured' => !empty($config['cloudns']['auth_id']) && !empty($config['cloudns']['auth_password'])]);
         } catch (\Throwable $e) {
             report($e);
-            return response()->json(['message' => 'Could not save DNS settings: ' . $e->getMessage()'], 500);
+            return response()->json(['message' => 'Could not save DNS settings: ' . $e->getMessage()], 500);
         }
     }
 
