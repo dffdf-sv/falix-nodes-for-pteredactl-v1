@@ -1060,10 +1060,10 @@ class FalixDnsController extends Controller
 
             // The user may have deleted this hostname directly in Dynu.
             // Treat provider 404/410 as already deleted, then still remove the
-            // stale local entry and restore its allocation alias below.
+            // stale local entry and clear its allocation alias below.
             try {
                 $this->dynu($this->credentials('dynu'), 'DELETE', '/dns/' . rawurlencode($domain['remote_id']));
-            } catch (\\Throwable $providerError) {
+            } catch (\Throwable $providerError) {
                 $message = $providerError->getMessage();
                 $alreadyGone = preg_match('/(?:HTTP\\s*|API error\\s*\\()(?:(?:404)|(?:410))\\b/i', $message)
                     || preg_match('/\\b(?:not found|does not exist|already deleted)\\b/i', $message);
