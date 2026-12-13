@@ -360,25 +360,12 @@ PY
     if [[ -n "$api_routes" && -f "$api_routes.falix-theme.bak" ]]; then
         cp -a "$api_routes.falix-theme.bak" "$api_routes"
         python3 - "$api_routes" <<'PY'
-import pathlib, re, sys
+import pathlib, sys
 path = pathlib.Path(sys.argv[1])
-content = path.read_text()
-content = re.sub(r"(?m)^[ 	]*// Falix Modrinth metadata proxy[ 	]*
-?", "", content)
-content = re.sub(r"(?m)^[ 	]*require_once __DIR__ . '/falix-modrinth.php';[ 	]*
-?", "", content)
-path.write_text(content)
+lines = path.read_text().splitlines()
+lines = [line for line in lines if "Falix Modrinth metadata proxy" not in line and "falix-modrinth.php" not in line]
+path.write_text("\n".join(lines) + "\n")
 PY
-    fi
-    if [[ -f "$PANEL_DIR/routes/falix-modrinth.php.falix-theme.bak" ]]; then
-        cp -a "$PANEL_DIR/routes/falix-modrinth.php.falix-theme.bak" "$PANEL_DIR/routes/falix-modrinth.php"
-    else
-        rm -f "$PANEL_DIR/routes/falix-modrinth.php"
-    fi
-    if [[ -f "$PANEL_DIR/app/Http/Controllers/Api/FalixModrinthController.php.falix-theme.bak" ]]; then
-        cp -a "$PANEL_DIR/app/Http/Controllers/Api/FalixModrinthController.php.falix-theme.bak" "$PANEL_DIR/app/Http/Controllers/Api/FalixModrinthController.php"
-    else
-        rm -f "$PANEL_DIR/app/Http/Controllers/Api/FalixModrinthController.php"
     fi
     if [[ -f "$PANEL_DIR/routes/falix-dns.php.falix-theme.bak" ]]; then
         cp -a "$PANEL_DIR/routes/falix-dns.php.falix-theme.bak" "$PANEL_DIR/routes/falix-dns.php"
