@@ -15,16 +15,14 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
       - name: Check Bash syntax
-        run: bash -n install.sh
-      - name: Check Modrinth manager JavaScript syntax
-        run: node --check theme/modrinth-manager.js
+        run: |
+          bash -n install.sh
+          bash -n scripts/install-blueprint-bundle.sh
       - name: Check Networking page JavaScript syntax
         run: node --check theme/subdomain-manager.js
       - name: Check PHP syntax
         run: |
           php -l scripts/manage-eggs.php
-          php -l routes/falix-modrinth.php
-          php -l app/Http/Controllers/Api/FalixModrinthController.php
           php -l routes/falix-dns.php
           php -l app/Http/Controllers/Api/FalixDnsController.php
       - name: Verify Networking mutation authorization
@@ -42,7 +40,7 @@ jobs:
           grep -F "vanilla|sponge" theme/subdomain-manager.js
           grep -F 'id="srv-preview"' theme/subdomain-manager.js
           grep -F "button.dataset.srvHost" theme/subdomain-manager.js
-          grep -F 'hostName.replace(/^\.+|\.+$/g' theme/subdomain-manager.js
+          grep -F 'hostName.replace(/^\\.+|\\.+$/g' theme/subdomain-manager.js
       - name: Verify ports come only from server allocations
         run: |
           ! grep -E '25565|19132|19133|34197|2456|2457|2458|27015' theme/subdomain-manager.js
@@ -54,19 +52,17 @@ jobs:
           grep -F "Cannot decrypt the DNS settings file" app/Http/Controllers/Api/FalixDnsController.php
           grep -F "php_web_user" install.sh
           grep -F "runuser -u" install.sh
-      - name: Check theme asset
-        run: test -s theme/falix-inspired.css
-      - name: Verify installer references its theme
-        run: grep -F 'theme/$THEME_ID.css' install.sh
-      - name: Verify installer downloads Modrinth manager
-        run: grep -F 'theme/modrinth-manager.js' install.sh
-      - name: Verify installer downloads Networking page
-        run: grep -F 'theme/subdomain-manager.js' install.sh
-      - name: Verify installer places Networking script after panel app
-        run: grep -F 'Falix Subdomain Manager' install.sh
+      - name: Check theme assets and installer wiring
+        run: |
+          test -s theme/falix-inspired.css
+          test -s theme/subdomain-manager.js
+          grep -F 'theme/$THEME_ID.css' install.sh
+          grep -F 'theme/subdomain-manager.js' install.sh
+          grep -F 'Falix Subdomain Manager' install.sh
+          grep -F 'install_modrinth_browser' install.sh
+          grep -F 'scripts/install-blueprint-bundle.sh' README.md
+          ! grep -E 'modrinth-manager.js|falix-modrinth.php|FalixModrinthController' install.sh README.md
       - name: Verify user Networking endpoints
         run: grep -F 'network/servers' routes/falix-dns.php
-      - name: Verify installer installs Modrinth proxy
-        run: grep -F 'FalixModrinthController.php' install.sh
       - name: Verify installer invokes managed egg importer
         run: grep -F 'scripts/manage-eggs.php' install.sh
