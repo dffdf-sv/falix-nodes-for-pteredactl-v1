@@ -7,7 +7,7 @@ REPO_RAW="https://raw.githubusercontent.com/dffdf-sv/falix-nodes-for-pteredactl-
 UPSTREAM_INSTALLER="https://pterodactyl-installer.se"
 DEFAULT_PANEL_DIR="/var/www/pterodactyl"
 THEME_ID="falix-inspired"
-THEME_VERSION="1.5.9"
+THEME_VERSION="1.6.0"
 
 RED='\033[31m'
 GREEN='\033[32m'
@@ -274,22 +274,38 @@ PY
         set_app_name "$brand"
     fi
 
-    # The encrypted DNS settings are written by PHP-FPM. Match the owner
-    # of Pterodactyl's existing storage directory, not the root installer.
+    # The encrypted DNS settings must be writable by the actual PHP-FPM
+    # worker. Do not infer this from the storage directory owner; that can be
+    # different when the panel was copied or restored with SFTP.
     [[ -d "$PANEL_DIR/storage" ]] || fail "Pterodactyl storage directory was not found."
-    storage_owner="$(stat -c '%U' "$PANEL_DIR/storage")"
-    storage_group="$(stat -c '%G' "$PANEL_DIR/storage")"
-    if [[ "$storage_owner" == "root" ]] && id www-data >/dev/null 2>&1; then
-        storage_owner="www-data"
-        storage_group="www-data"
+    php_web_user=""
+    for pool_conf in /etc/php/*/fpm/pool.d/*.conf; do
+        [[ -f "$pool_conf" ]] || continue
+        pool_user="$(awk -F= '/^[[:space:]]*user[[:space:]]*=/{gsub(/[[:space:]]/, "", $2); print $2; exit}' "$pool_conf")"
+        if [[ -n "$pool_user" ]] && id "$pool_user" >/dev/null 2>&1; then
+            php_web_user="$pool_user"
+            break
+        fi
+    done
+    if [[ -z "$php_web_user" ]]; then
+        php_web_user="$(ps -eo user=,args= 2>/dev/null | awk '$0 ~ /php-fpm: pool/ && $1 != "root" {print $1; exit}' || true)"
     fi
-    install -d "$PANEL_DIR/storage/app"
-    chown "$storage_owner:$storage_group" "$PANEL_DIR/storage/app"
-    chmod 0750 "$PANEL_DIR/storage/app"
-    install -d -o "$storage_owner" -g "$storage_group" -m 0750 "$PANEL_DIR/storage/app/private"
+    if [[ -z "$php_web_user" ]] && id www-data >/dev/null 2>&1; then
+        php_web_user="www-data"
+    fi
+    if [[ -z "$php_web_user" ]] || ! id "$php_web_user" >/dev/null 2>&1; then
+        fail "Could not identify the PHP-FPM worker account. Check your PHP-FPM pool configuration."
+    fi
+    php_web_group="$(id -gn "$php_web_user")"
+    install -d -o "$php_web_user" -g "$php_web_group" -m 0750 "$PANEL_DIR/storage/app"
+    install -d -o "$php_web_user" -g "$php_web_group" -m 0750 "$PANEL_DIR/storage/app/private"
     if [[ -f "$PANEL_DIR/storage/app/private/falix-dns.enc" ]]; then
-        chown "$storage_owner:$storage_group" "$PANEL_DIR/storage/app/private/falix-dns.enc"
+        chown "$php_web_user:$php_web_group" "$PANEL_DIR/storage/app/private/falix-dns.enc"
         chmod 0600 "$PANEL_DIR/storage/app/private/falix-dns.enc"
+    fi
+    if command -v runuser >/dev/null 2>&1; then
+        runuser -u "$php_web_user" -- test -r "$PANEL_DIR/storage/app/private" || fail "PHP-FPM user $php_web_user cannot read the DNS settings folder."
+        runuser -u "$php_web_user" -- test -w "$PANEL_DIR/storage/app/private" || fail "PHP-FPM user $php_web_user cannot write the DNS settings folder."
     fi
 
     grep -Fq "$dns_script_url" "$wrapper" || fail "Networking page script was not added to the panel wrapper."

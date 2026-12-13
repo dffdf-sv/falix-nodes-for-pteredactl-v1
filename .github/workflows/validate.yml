@@ -43,6 +43,17 @@ jobs:
           grep -F 'id="srv-preview"' theme/subdomain-manager.js
           grep -F "button.dataset.srvHost" theme/subdomain-manager.js
           grep -F 'hostName.replace(/^\.+|\.+$/g' theme/subdomain-manager.js
+      - name: Verify ports come only from server allocations
+        run: |
+          ! grep -E '25565|19132|19133|34197|2456|2457|2458|27015' theme/subdomain-manager.js
+          grep -F "body.port=Number(allocation.port)" theme/subdomain-manager.js
+          grep -F "The SRV port must match an allocation assigned to this server" app/Http/Controllers/Api/FalixDnsController.php
+      - name: Verify detailed DNS settings errors and PHP-FPM permissions
+        run: |
+          grep -F "Could not save DNS settings: " app/Http/Controllers/Api/FalixDnsController.php
+          grep -F "Cannot decrypt the DNS settings file" app/Http/Controllers/Api/FalixDnsController.php
+          grep -F "php_web_user" install.sh
+          grep -F "runuser -u" install.sh
       - name: Check theme asset
         run: test -s theme/falix-inspired.css
       - name: Verify installer references its theme

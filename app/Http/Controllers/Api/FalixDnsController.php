@@ -26,8 +26,27 @@ class FalixDnsController extends Controller
     {
         $path = $this->configPath();
         if (!is_file($path)) return [];
-        try { return json_decode(Crypt::decryptString(file_get_contents($path)), true) ?: []; }
-        catch (\Throwable $e) { report($e); throw new \RuntimeException('DNS settings could not be decrypted. Check that APP_KEY has not changed.'); }
+
+        $encrypted = @file_get_contents($path);
+        if ($encrypted === false || $encrypted === '') {
+            throw new \RuntimeException('The encrypted DNS settings file exists but PHP cannot read it or it is empty: ' . $path);
+        }
+
+        try {
+            $decoded = json_decode(Crypt::decryptString($encrypted), true, 512, JSON_THROW_ON_ERROR);
+            if (!is_array($decoded)) {
+                throw new \UnexpectedValueException('The decrypted DNS settings are not a JSON object.');
+            }
+
+            return $decoded;
+        } catch (\Throwable $e) {
+            report($e);
+            throw new \RuntimeException(
+                'Cannot decrypt the DNS settings file. It may have been edited/corrupted or it may have been encrypted with a different Laravel APP_KEY. Restore a valid backup or restore the original APP_KEY.',
+                0,
+                $e
+            );
+        }
     }
 
     private function writeConfig(array $config): void
@@ -36,24 +55,36 @@ class FalixDnsController extends Controller
         $directory = dirname($path);
 
         if (!is_dir($directory) && !@mkdir($directory, 0750, true) && !is_dir($directory)) {
-            throw new \RuntimeException('Cannot create the private DNS settings folder. Check ownership of storage/app.');
+            throw new \RuntimeException('PHP cannot create the DNS settings folder: ' . $directory);
+        }
+
+        if (!is_writable($directory)) {
+            throw new \RuntimeException('PHP-FPM cannot write to ' . $directory . '. Set its owner to the PHP-FPM worker user and permissions to 0750.');
         }
 
         $encrypted = Crypt::encryptString(json_encode($config, JSON_THROW_ON_ERROR));
-        $temporary = $path . '.tmp.' . bin2hex(random_bytes(6));
+        $temporary = @tempnam($directory, '.falix-dns-');
+        if ($temporary === false) {
+            throw new \RuntimeException('PHP-FPM could not create a temporary DNS settings file in ' . $directory . '. Check directory ownership and permissions.');
+        }
 
         try {
             $written = @file_put_contents($temporary, $encrypted, LOCK_EX);
             if ($written === false || $written !== strlen($encrypted)) {
-                throw new \RuntimeException('Cannot write encrypted DNS settings. The PHP web-server user needs write access to storage/app/private.');
+                throw new \RuntimeException('PHP-FPM could not write the temporary DNS settings file: ' . $temporary);
             }
 
-            @chmod($temporary, 0600);
+            if (!@chmod($temporary, 0600)) {
+                throw new \RuntimeException('PHP-FPM could not set private permissions on the temporary DNS settings file.');
+            }
+
             if (!@rename($temporary, $path)) {
-                throw new \RuntimeException('Cannot replace encrypted DNS settings. Check ownership and permissions of storage/app/private/falix-dns.enc.');
+                throw new \RuntimeException('PHP-FPM could not replace ' . $path . '. Check that the containing directory is writable and that the file is not on a read-only mount.');
             }
 
-            @chmod($path, 0600);
+            if (!@chmod($path, 0600)) {
+                throw new \RuntimeException('DNS settings were written, but PHP-FPM could not set the file permissions to 0600: ' . $path);
+            }
         } finally {
             if (is_file($temporary)) {
                 @unlink($temporary);
@@ -111,7 +142,7 @@ class FalixDnsController extends Controller
         return response()->json(['success' => true, 'dynu_configured' => !empty($config['dynu']['api_key']), 'cloudns_configured' => !empty($config['cloudns']['auth_id']) && !empty($config['cloudns']['auth_password'])]);
         } catch (\Throwable $e) {
             report($e);
-            return response()->json(['message' => 'Could not save DNS settings. Check that the PHP web-server user can write to storage/app/private and that APP_KEY is unchanged.'], 500);
+            return response()->json(['message' => 'Could not save DNS settings: ' . $e->getMessage()'], 500);
         }
     }
 
@@ -1211,6 +1242,13 @@ class FalixDnsController extends Controller
         $server = $this->networkServer($request, $data['server']);
         $this->assertNetworkManager($request, $server);
         $provider = $data['provider'];
+        if ($data['type'] === 'SRV') {
+            $assignedPort = Allocation::query()
+                ->where('server_id', $server->id)
+                ->where('port', (int) $data['port'])
+                ->exists();
+            abort_unless($assignedPort, 422, 'The SRV port must match an allocation assigned to this server. Select one of the ports shown by Pterodactyl.');
+        }
         $zone = strtolower(rtrim(trim($data['zone']), '.'));
         $host = strtolower(trim($data['host']));
         $type = $data['type'];
