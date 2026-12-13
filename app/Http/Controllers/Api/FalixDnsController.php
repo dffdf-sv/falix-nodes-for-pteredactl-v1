@@ -734,29 +734,66 @@ class FalixDnsController extends Controller
                 throw $providerError;
             }
 
-            $key = substr(hash('sha256', $server->uuid . '|' . $provider . '|' . $fqdn), 0, 32);
-            $config['server_subdomains'][$server->uuid][$key] = [
-                'owner_id' => $server->owner_id,
-                'server_uuid' => $server->uuid,
-                'provider' => $provider,
-                'base' => $base,
-                'fqdn' => $fqdn,
-                'remote_id' => $remoteId,
-                'ip' => $ip,
-                'ip_type' => $ipType,
-                'port' => (int) $allocation->port,
-                'srv_host' => $srvHost,
-                'ttl' => $ttl,
-            ];
-            $this->writeConfig($config);
+            // Refresh the allocation immediately before changing its alias so
+            // an administrator's intervening edit is retained as the restore value.
+            $aliasAllocation = Allocation::query()
+                ->where('id', $allocation->id)
+                ->where('server_id', $server->id)
+                ->firstOrFail();
+            $previousIpAlias = $aliasAllocation->ip_alias;
+
+            try {
+                $aliasAllocation->forceFill(['ip_alias' => $fqdn])->save();
+
+                $key = substr(hash('sha256', $server->uuid . '|' . $provider . '|' . $fqdn), 0, 32);
+                $config['server_subdomains'][$server->uuid][$key] = [
+                    'owner_id' => $server->owner_id,
+                    'server_uuid' => $server->uuid,
+                    'provider' => $provider,
+                    'base' => $base,
+                    'fqdn' => $fqdn,
+                    'remote_id' => $remoteId,
+                    'ip' => $ip,
+                    'ip_type' => $ipType,
+                    'port' => (int) $aliasAllocation->port,
+                    'allocation_id' => (int) $aliasAllocation->id,
+                    'previous_ip_alias' => $previousIpAlias,
+                    'srv_host' => $srvHost,
+                    'ttl' => $ttl,
+                ];
+                $this->writeConfig($config);
+            } catch (\\Throwable $persistError) {
+                try {
+                    $freshAllocation = Allocation::query()
+                        ->where('id', $allocation->id)
+                        ->where('server_id', $server->id)
+                        ->first();
+                    if ($freshAllocation && strcasecmp((string) $freshAllocation->ip_alias, $fqdn) === 0) {
+                        $freshAllocation->forceFill(['ip_alias' => $previousIpAlias])->save();
+                    }
+                } catch (\\Throwable $aliasRollbackError) {
+                    report($aliasRollbackError);
+                }
+
+                if ($remoteId) {
+                    try {
+                        $this->dynu($this->credentials('dynu'), 'DELETE', '/dns/' . rawurlencode($remoteId));
+                    } catch (\\Throwable $providerRollbackError) {
+                        report($providerRollbackError);
+                    }
+                }
+
+                throw $persistError;
+            }
 
             return response()->json([
                 'success' => true,
                 'fqdn' => $fqdn,
                 'provider' => $provider,
                 'ip' => $ip,
-                'port' => (int) $allocation->port,
+                'port' => (int) $aliasAllocation->port,
                 'srv_host' => $srvHost,
+                'alias_updated' => true,
                 'ttl' => $ttl,
             ], 201);
         } catch (\Throwable $e) {
@@ -778,11 +815,49 @@ class FalixDnsController extends Controller
             abort_unless(($domain['provider'] ?? '') === 'dynu' && !empty($domain['remote_id']), 409, 'The Dynu service ID is missing; refusing to guess which provider hostname to delete.');
             $this->dynu($this->credentials('dynu'), 'DELETE', '/dns/' . rawurlencode($domain['remote_id']));
 
+            $allocationId = (int) ($domain['allocation_id'] ?? 0);
+            $hasManagedAlias = array_key_exists('previous_ip_alias', $domain);
+            $previousIpAlias = $domain['previous_ip_alias'] ?? null;
+
             unset($config['server_subdomains'][$server->uuid][$subdomainKey]);
+
+            // Compress alias history when an older managed hostname is deleted
+            // while a newer managed hostname still uses this allocation.
+            if ($allocationId > 0 && isset($config['server_subdomains'][$server->uuid])) {
+                foreach ($config['server_subdomains'][$server->uuid] as &$otherDomain) {
+                    if ((int) ($otherDomain['allocation_id'] ?? 0) === $allocationId
+                        && array_key_exists('previous_ip_alias', $otherDomain)
+                        && strcasecmp((string) ($otherDomain['previous_ip_alias'] ?? ''), (string) $domain['fqdn']) === 0) {
+                        $otherDomain['previous_ip_alias'] = $previousIpAlias;
+                    }
+                }
+                unset($otherDomain);
+            }
+
+            // Restore only when the alias still equals the hostname managed here.
+            // If an administrator changed it manually, leave that newer value alone.
+            if ($allocationId > 0 && $hasManagedAlias) {
+                $allocation = Allocation::query()
+                    ->where('id', $allocationId)
+                    ->where('server_id', $server->id)
+                    ->first();
+
+                if ($allocation && strcasecmp((string) $allocation->ip_alias, (string) $domain['fqdn']) === 0) {
+                    $restoreAlias = $previousIpAlias;
+                    foreach (($config['server_subdomains'][$server->uuid] ?? []) as $otherDomain) {
+                        if ((int) ($otherDomain['allocation_id'] ?? 0) === $allocationId) {
+                            $restoreAlias = $otherDomain['fqdn'] ?? $restoreAlias;
+                        }
+                    }
+
+                    $allocation->forceFill(['ip_alias' => $restoreAlias ?: null])->save();
+                }
+            }
+
             if (empty($config['server_subdomains'][$server->uuid])) unset($config['server_subdomains'][$server->uuid]);
             $this->writeConfig($config);
 
-            return response()->json(['success' => true]);
+            return response()->json(['success' => true, 'alias_restored' => $hasManagedAlias]);
         } catch (\Throwable $e) {
             report($e);
             return response()->json(['message' => $e->getMessage()], 502);
