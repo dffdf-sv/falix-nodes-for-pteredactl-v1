@@ -27,6 +27,9 @@ jobs:
           php -l app/Http/Controllers/Api/FalixModrinthController.php
           php -l routes/falix-dns.php
           php -l app/Http/Controllers/Api/FalixDnsController.php
+      - name: Verify Networking mutation authorization
+        run: |
+          test "$(grep -c '\$this->assertNetworkManager(\$request, \$server)' app/Http/Controllers/Api/FalixDnsController.php)" -ge 5
       - name: Check theme asset
         run: test -s theme/falix-inspired.css
       - name: Verify installer references its theme

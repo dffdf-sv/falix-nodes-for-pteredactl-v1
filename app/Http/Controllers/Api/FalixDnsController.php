@@ -539,14 +539,16 @@ class FalixDnsController extends Controller
                 $body = ['domainName'=>$data['zone'],'nodeName'=>$data['host']==='@'?'':$data['host'],'recordType'=>$data['type'],'ttl'=>$data['ttl'] ?? 30,'state'=>true];
                 if ($data['type']==='A') $body['ipv4Address']=$data['value'];
                 elseif ($data['type']==='AAAA') $body['ipv6Address']=$data['value'];
-                elseif ($data['type']==='CNAME') $body['hostname']=$data['value'];
-                elseif ($data['type']==='TXT') $body['text']=$data['value'];
+                elseif (in_array($data['type'], ['CNAME', 'MX'], true)) {
+                    $body['host'] = rtrim($data['value'], '.');
+                    if ($data['type'] === 'MX' && isset($data['priority'])) $body['priority'] = (int) $data['priority'];
+                } elseif ($data['type']==='TXT') $body['textData']=$data['value'];
                 elseif ($data['type']==='SRV') {
                     $body['host'] = rtrim($data['value'], '.');
                     $body['priority'] = (int) $data['priority'];
                     $body['weight'] = (int) $data['weight'];
                     $body['port'] = (int) $data['port'];
-                } else $body['text']=$data['value'];
+                }
                 $result=$this->dynu($this->credentials('dynu'),'POST','/dns/'.rawurlencode($id).'/record',$body);
             } else {
                 [$result] = $this->cloudnsAddRecord($this->credentials('cloudns'), [
@@ -617,6 +619,21 @@ class FalixDnsController extends Controller
         $server = $query->first();
         abort_unless($server, 404, 'Server not found or you do not own it.');
         return $server;
+    }
+
+    /**
+     * Subusers can view Networking information, but only the server owner or
+     * a panel administrator may mutate DNS and managed hostname settings.
+     * Pterodactyl's generic subuser relationship alone is not a DNS permission.
+     */
+    private function assertNetworkManager(Request $request, Server $server): void
+    {
+        $user = $request->user();
+        abort_unless(
+            $user && ($user->root_admin || (int) $server->owner_id === (int) $user->id),
+            403,
+            'Only the server owner or a panel administrator can change networking settings.'
+        );
     }
 
     private function providerZones(string $provider): array
@@ -818,6 +835,7 @@ class FalixDnsController extends Controller
         ]);
 
         $server = $this->networkServer($request, $data['server']);
+        $this->assertNetworkManager($request, $server);
         $provider = $data['provider'];
         $base = strtolower(trim($data['base'], ". \t\n\r\0\x0B"));
         $name = strtolower(trim($data['name']));
@@ -1014,6 +1032,7 @@ class FalixDnsController extends Controller
             'srv_host' => ['nullable', 'string', 'max:80', 'regex:/^_[A-Za-z0-9-]{1,62}\\._(?:tcp|udp)$/i'],
         ]);
         $server = $this->networkServer($request, $data['server']);
+        $this->assertNetworkManager($request, $server);
         $config = $this->readConfig();
         $domain = $config['server_subdomains'][$server->uuid][$subdomainKey] ?? null;
 
@@ -1073,6 +1092,7 @@ class FalixDnsController extends Controller
     {
         $data = $request->validate(['server' => 'required|string|max:64']);
         $server = $this->networkServer($request, $data['server']);
+        $this->assertNetworkManager($request, $server);
         $config = $this->readConfig();
         $domain = $config['server_subdomains'][$server->uuid][$subdomainKey] ?? null;
 
@@ -1182,6 +1202,7 @@ class FalixDnsController extends Controller
         ]);
 
         $server = $this->networkServer($request, $data['server']);
+        $this->assertNetworkManager($request, $server);
         $provider = $data['provider'];
         $zone = strtolower(rtrim(trim($data['zone']), '.'));
         $host = strtolower(trim($data['host']));
@@ -1246,16 +1267,15 @@ class FalixDnsController extends Controller
                 ];
                 if ($type === 'A') $body['ipv4Address'] = $data['value'];
                 elseif ($type === 'AAAA') $body['ipv6Address'] = $data['value'];
-                elseif ($type === 'CNAME') $body['hostname'] = rtrim($data['value'], '.');
-                elseif ($type === 'TXT') $body['text'] = $data['value'];
-                else {
-                    // Match the Dynu v2 SRV shape used by managed subdomains:
-                    // "host" is the SRV target; "port" stays a separate integer.
+                elseif (in_array($type, ['CNAME', 'SRV'], true)) {
+                    // Dynu v2 uses "host" as the target for CNAME and SRV records.
                     $body['host'] = rtrim($data['value'], '.');
-                    $body['priority'] = (int) $data['priority'];
-                    $body['weight'] = (int) $data['weight'];
-                    $body['port'] = (int) $data['port'];
-                }
+                    if ($type === 'SRV') {
+                        $body['priority'] = (int) $data['priority'];
+                        $body['weight'] = (int) $data['weight'];
+                        $body['port'] = (int) $data['port'];
+                    }
+                } elseif ($type === 'TXT') $body['textData'] = $data['value'];
                 $result = $this->dynu($this->credentials('dynu'), 'POST', '/dns/' . rawurlencode($zoneInfo['id']) . '/record', $body);
             } else {
                 [$result, $ttl] = $this->cloudnsAddRecord($this->credentials('cloudns'), [
@@ -1311,6 +1331,7 @@ class FalixDnsController extends Controller
     {
         $data = $request->validate(['server' => 'required|string|max:64']);
         $server = $this->networkServer($request, $data['server']);
+        $this->assertNetworkManager($request, $server);
         $config = $this->readConfig();
         $record = $config['server_records'][$server->uuid][$recordKey] ?? null;
 
