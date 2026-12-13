@@ -76,12 +76,8 @@ while IFS="$(printf '\t')" read -r filename name identifier version target; do
  case "$identifier" in
   modrinthbrowser) echo "Skipping bundled Modrinth Browser (outdated package)."; continue ;;
   blueserverproperties|serverpropsmanager)
-   if [[ -z "$properties" ]]; then
-    echo "Two server.properties editors: 1) Blue Server Properties 2) Server Properties Manager 3) Skip both"
-    read -r -p "Choose [1/2/3]: " choice </dev/tty
-    case "$choice" in 1) properties=blueserverproperties ;; 2) properties=serverpropsmanager ;; 3) properties=skip ;; *) die "Invalid choice." ;; esac
-   fi
-   [[ "$properties" == "$identifier" ]] || { echo "Skipping duplicate properties editor $identifier."; continue; }
+   echo "Skipping $identifier (server.properties editor packages disabled in this installer)."
+   continue
    ;;
  esac
  echo
