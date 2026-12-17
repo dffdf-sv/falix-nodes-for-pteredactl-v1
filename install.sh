@@ -7,7 +7,7 @@ REPO_RAW="https://raw.githubusercontent.com/dffdf-sv/falix-nodes-for-pteredactl-
 UPSTREAM_INSTALLER="https://pterodactyl-installer.se"
 DEFAULT_PANEL_DIR="/var/www/pterodactyl"
 THEME_ID="falix-inspired"
-THEME_VERSION="1.7.0"
+THEME_VERSION="1.8.0"
 MODRINTH_BROWSER_VERSION="v1.2.3"
 MODRINTH_BROWSER_URL="https://github.com/fernsehheft/BluePrint-Free-Plugins-Extension/releases/download/v1.2.3/modrinthbrowser.blueprint"
 MODRINTH_BROWSER_SHA256="5b8c29d5b5d6802fa28190c338a2f5ddc03124cb20e5ff0c64b2633df7a11b22"
@@ -79,6 +79,28 @@ choose_panel_dir() {
     PANEL_DIR="$(realpath -m "$PANEL_DIR")"
 }
 
+ensure_terminal_secret() {
+    local secret
+    if ! grep -qE '^FALIX_TERMINAL_SECRET=' "$PANEL_DIR/.env"; then
+        secret="$(openssl rand -hex 32)"
+        printf '\nFALIX_TERMINAL_SECRET=%s\n' "$secret" >> "$PANEL_DIR/.env"
+        touch "$PANEL_DIR/.env.falix-terminal-secret.created"
+    else
+        secret="$(python3 - "$PANEL_DIR/.env" <<'PY'
+import re, sys
+text = open(sys.argv[1], encoding="utf-8").read()
+match = re.search(r"(?m)^FALIX_TERMINAL_SECRET=(.*)$", text)
+value = match.group(1).strip().strip('"').strip("'") if match else ""
+print(value)
+PY
+)"
+    fi
+    [[ "${#secret}" -ge 64 ]] || fail "FALIX_TERMINAL_SECRET must contain at least 64 characters."
+    install -d -m 0700 /root
+    printf '%s\n' "$secret" > /root/falix-terminal-secret.txt
+    chmod 0600 /root/falix-terminal-secret.txt
+}
+
 backup_app_name() {
     python3 - "$PANEL_DIR/.env" "$PANEL_DIR/.env.falix-theme-app-name.bak" <<'PY'
 import pathlib, re, sys
@@ -112,6 +134,7 @@ PY
 install_theme() {
     local wrapper admin assets css tmp_css tmp_dns_route tmp_dns_controller tmp_dns_js link_url api_routes controller_dir dns_route dns_controller
     local legacy_modrinth_js legacy_modrinth_route legacy_modrinth_controller
+    local terminal_route terminal_controller terminal_config terminal_js terminal_script_url tmp_terminal_route tmp_terminal_controller tmp_terminal_config tmp_terminal_js
 
     [[ -f "$PANEL_DIR/artisan" ]] || fail "No Laravel artisan file found in $PANEL_DIR."
     [[ -f "$PANEL_DIR/.env" ]] || fail "No .env file found in $PANEL_DIR."
@@ -125,7 +148,10 @@ install_theme() {
     css="$assets/$THEME_ID.css"
     link_url="/themes/$THEME_ID.css?v=$THEME_VERSION"
     dns_script_url="/themes/subdomain-manager.js?v=$THEME_VERSION"
+    terminal_script_url="/themes/falix-terminal.js?v=$THEME_VERSION"
     dns_route="$PANEL_DIR/routes/falix-dns.php"
+    terminal_route="$PANEL_DIR/routes/falix-terminal.php"
+    terminal_config="$PANEL_DIR/config/falix-terminal.php"
     # Pterodactyl v1 uses api-client.php / api-application.php rather than api.php.
     # Prefer the client route file because this manager uses the signed-in client session.
     if [[ -f "$PANEL_DIR/routes/api-client.php" ]]; then
@@ -137,6 +163,8 @@ install_theme() {
     fi
     controller_dir="$PANEL_DIR/app/Http/Controllers/Api"
     dns_controller="$controller_dir/FalixDnsController.php"
+    terminal_controller="$controller_dir/FalixTerminalController.php"
+    terminal_js="$assets/falix-terminal.js"
     legacy_modrinth_js="$assets/modrinth-manager.js"
     legacy_modrinth_route="$PANEL_DIR/routes/falix-modrinth.php"
     legacy_modrinth_controller="$controller_dir/FalixModrinthController.php"
@@ -153,6 +181,10 @@ install_theme() {
     if [[ -f "$legacy_modrinth_controller" && ! -f "$legacy_modrinth_controller.falix-theme.bak" ]]; then cp -a "$legacy_modrinth_controller" "$legacy_modrinth_controller.falix-theme.bak"; fi
     if [[ -f "$dns_route" && ! -f "$dns_route.falix-theme.bak" ]]; then cp -a "$dns_route" "$dns_route.falix-theme.bak"; fi
     if [[ -f "$dns_controller" && ! -f "$dns_controller.falix-theme.bak" ]]; then cp -a "$dns_controller" "$dns_controller.falix-theme.bak"; fi
+    if [[ -f "$terminal_route" && ! -f "$terminal_route.falix-theme.bak" ]]; then cp -a "$terminal_route" "$terminal_route.falix-theme.bak"; fi
+    if [[ -f "$terminal_controller" && ! -f "$terminal_controller.falix-theme.bak" ]]; then cp -a "$terminal_controller" "$terminal_controller.falix-theme.bak"; fi
+    if [[ -f "$terminal_config" && ! -f "$terminal_config.falix-theme.bak" ]]; then cp -a "$terminal_config" "$terminal_config.falix-theme.bak"; fi
+    if [[ -f "$terminal_js" && ! -f "$terminal_js.falix-theme.bak" ]]; then cp -a "$terminal_js" "$terminal_js.falix-theme.bak"; fi
     if [[ -f "$css" && ! -f "$css.falix-theme.bak" ]]; then
         cp -a "$css" "$css.falix-theme.bak"
     fi
@@ -178,15 +210,38 @@ install_theme() {
     install -m 0644 "$tmp_dns_js" "$assets/subdomain-manager.js"
     rm -f "$tmp_dns_js"
 
+    tmp_terminal_route="$(mktemp)"
+    download_file "$REPO_RAW/routes/falix-terminal.php" "$tmp_terminal_route"
+    install -m 0644 "$tmp_terminal_route" "$terminal_route"
+    rm -f "$tmp_terminal_route"
+
+    tmp_terminal_controller="$(mktemp)"
+    download_file "$REPO_RAW/app/Http/Controllers/Api/FalixTerminalController.php" "$tmp_terminal_controller"
+    install -m 0644 "$tmp_terminal_controller" "$terminal_controller"
+    rm -f "$tmp_terminal_controller"
+
+    tmp_terminal_config="$(mktemp)"
+    download_file "$REPO_RAW/config/falix-terminal.php" "$tmp_terminal_config"
+    install -m 0644 "$tmp_terminal_config" "$terminal_config"
+    rm -f "$tmp_terminal_config"
+
+    tmp_terminal_js="$(mktemp)"
+    download_file "$REPO_RAW/theme/falix-terminal.js" "$tmp_terminal_js"
+    install -m 0644 "$tmp_terminal_js" "$terminal_js"
+    rm -f "$tmp_terminal_js"
+
+    ensure_terminal_secret
+
     python3 - "$api_routes" <<'PY'
 import pathlib, re, sys
 path = pathlib.Path(sys.argv[1])
 content = path.read_text()
 content = re.sub(r"(?m)^[ \t]*// Falix Modrinth metadata proxy[ \t]*\n?", "", content)
 content = re.sub(r"(?m)^[ \t]*require_once __DIR__ \. '/falix-modrinth\.php';[ \t]*\n?", "", content)
-dns_require = "require_once __DIR__ . '/falix-dns.php';"
-if dns_require not in content:
-    content = content.rstrip() + "\n\n// Falix Networking routes\n" + dns_require + "\n"
+for filename in ("falix-dns.php", "falix-terminal.php"):
+    required = "require_once __DIR__ . '/" + filename + "';"
+    if required not in content:
+        content = content.rstrip() + "\n\n// Falix Networking and Shell routes\n" + required + "\n"
 path.write_text(content)
 PY
 
@@ -202,27 +257,21 @@ PY
     # Remove the retired custom Modrinth manager after preserving one-time backups.
     rm -f "$legacy_modrinth_js" "$legacy_modrinth_route" "$legacy_modrinth_controller"
 
-    python3 - "$wrapper" "$dns_script_url" <<'PY'
+    python3 - "$wrapper" "$dns_script_url" "$terminal_script_url" <<'PY'
 import pathlib, re, sys
 path = pathlib.Path(sys.argv[1])
 content = path.read_text()
-marker = "<!-- Falix Subdomain Manager -->"
-script = '<script src="' + sys.argv[2] + '"></script>'
-
-# Remove every earlier copy, including the old head/defer insertion.
-content = re.sub(
-    r'(?m)^[ \t]*<!-- Falix Subdomain Manager -->[ \t]*\n?',
-    "",
-    content,
-)
-content = re.sub(
-    r'<script(?: defer)? src="/themes/subdomain-manager\.js[^"]*"></script>',
-    "",
-    content,
-)
+entries = [
+    ("<!-- Falix Subdomain Manager -->", '<script src="' + sys.argv[2] + '"></script>', r'/themes/subdomain-manager\.js'),
+    ("<!-- Falix Container Shell -->", '<script defer src="' + sys.argv[3] + '"></script>', r'/themes/falix-terminal\.js'),
+]
+for marker, script, asset_pattern in entries:
+    content = re.sub(r'(?m)^[ \t]*' + re.escape(marker) + r'[ \t]*\n?', "", content)
+    content = re.sub(r'<script[^>]+src="' + asset_pattern + r'[^"]*"[^>]*></script>', "", content)
 if "</body>" not in content:
-    raise SystemExit("Cannot safely install Networking page script in " + str(path))
-content = content.replace("</body>", "    " + marker + "\n    " + script + "\n</body>", 1)
+    raise SystemExit("Cannot safely install Networking/Shell scripts in " + str(path))
+inserts = "\n".join("    " + marker + "\n    " + script for marker, script, _ in entries)
+content = content.replace("</body>", inserts + "\n</body>", 1)
 path.write_text(content)
 PY
 
@@ -294,13 +343,16 @@ PY
     fi
 
     grep -Fq "$dns_script_url" "$wrapper" || fail "Networking page script was not added to the panel wrapper."
+    grep -Fq "$terminal_script_url" "$wrapper" || fail "Container Shell page script was not added to the panel wrapper."
     test -s "$assets/subdomain-manager.js" || fail "Networking page script is missing from public/themes."
+    test -s "$terminal_js" || fail "Container Shell script is missing from public/themes."
+    test -s "$terminal_controller" && test -s "$terminal_route" && test -s "$terminal_config" || fail "Container Shell API files are incomplete."
     if grep -Eq 'modrinth-manager\.js|falix-modrinth\.php' "$wrapper" "$api_routes"; then
         fail "Legacy custom Modrinth integration references remain in the panel templates or API routes."
     fi
 
-    chown root:root "$css" "$assets/subdomain-manager.js" "$dns_route" "$dns_controller"
-    chmod 0644 "$css" "$assets/subdomain-manager.js" "$dns_route" "$dns_controller"
+    chown root:root "$css" "$assets/subdomain-manager.js" "$dns_route" "$dns_controller" "$terminal_js" "$terminal_route" "$terminal_controller" "$terminal_config"
+    chmod 0644 "$css" "$assets/subdomain-manager.js" "$dns_route" "$dns_controller" "$terminal_js" "$terminal_route" "$terminal_controller" "$terminal_config"
     cd "$PANEL_DIR"
     command -v composer >/dev/null 2>&1 || fail "Composer CLI is required to register the Networking API controller."
     composer dump-autoload --no-interaction --optimize
@@ -309,8 +361,13 @@ PY
     php artisan cache:clear || true
     php artisan route:clear || true
 
-    success "Falix-inspired theme installed in the client and admin panel."
+    success "Falix-inspired theme and Container Shell tab installed in the client panel."
     info "Original templates are saved as *.falix-theme.bak."
+    info "To activate Shell, install the node bridge on every Wings node:"
+    info "  curl -fsSL $REPO_RAW/scripts/install-node-terminal.sh | sudo bash"
+    info "On this panel host, the node installer secret is stored in /root/falix-terminal-secret.txt (root-only)."
+    info "The Shell tab is owner/admin-only, runs as the container's configured non-root user, and requires the server to be running."
+    info "Allow TCP port 8090 in each node's cloud firewall; UFW is updated automatically when active."
 }
 
 restore_theme() {
@@ -355,7 +412,17 @@ PY
     else
         rm -f "$css"
     fi
-    rm -f "$assets/modrinth-manager.js" "$assets/subdomain-manager.js"
+    rm -f "$assets/modrinth-manager.js" "$assets/subdomain-manager.js" "$assets/falix-terminal.js"
+    rm -f "$PANEL_DIR/routes/falix-terminal.php" "$PANEL_DIR/app/Http/Controllers/Api/FalixTerminalController.php"
+    if [[ -f "$PANEL_DIR/config/falix-terminal.php.falix-theme.bak" ]]; then
+        cp -a "$PANEL_DIR/config/falix-terminal.php.falix-theme.bak" "$PANEL_DIR/config/falix-terminal.php"
+    else
+        rm -f "$PANEL_DIR/config/falix-terminal.php"
+    fi
+    if [[ -f "$PANEL_DIR/.env.falix-terminal-secret.created" ]]; then
+        sed -i '/^FALIX_TERMINAL_SECRET=/d' "$PANEL_DIR/.env"
+        rm -f "$PANEL_DIR/.env.falix-terminal-secret.created" /root/falix-terminal-secret.txt
+    fi
     rm -f "$PANEL_DIR/routes/falix-modrinth.php" "$PANEL_DIR/app/Http/Controllers/Api/FalixModrinthController.php"
     if [[ -n "$api_routes" && -f "$api_routes.falix-theme.bak" ]]; then
         cp -a "$api_routes.falix-theme.bak" "$api_routes"
@@ -376,6 +443,12 @@ PY
         cp -a "$PANEL_DIR/app/Http/Controllers/Api/FalixDnsController.php.falix-theme.bak" "$PANEL_DIR/app/Http/Controllers/Api/FalixDnsController.php"
     else
         rm -f "$PANEL_DIR/app/Http/Controllers/Api/FalixDnsController.php"
+    fi
+    if [[ -f "$PANEL_DIR/routes/falix-terminal.php.falix-theme.bak" ]]; then
+        cp -a "$PANEL_DIR/routes/falix-terminal.php.falix-theme.bak" "$PANEL_DIR/routes/falix-terminal.php"
+    fi
+    if [[ -f "$PANEL_DIR/app/Http/Controllers/Api/FalixTerminalController.php.falix-theme.bak" ]]; then
+        cp -a "$PANEL_DIR/app/Http/Controllers/Api/FalixTerminalController.php.falix-theme.bak" "$PANEL_DIR/app/Http/Controllers/Api/FalixTerminalController.php"
     fi
 
     cd "$PANEL_DIR"
