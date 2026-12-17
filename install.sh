@@ -446,9 +446,13 @@ PY
     fi
     if [[ -f "$PANEL_DIR/routes/falix-terminal.php.falix-theme.bak" ]]; then
         cp -a "$PANEL_DIR/routes/falix-terminal.php.falix-theme.bak" "$PANEL_DIR/routes/falix-terminal.php"
+    else
+        rm -f "$PANEL_DIR/routes/falix-terminal.php"
     fi
     if [[ -f "$PANEL_DIR/app/Http/Controllers/Api/FalixTerminalController.php.falix-theme.bak" ]]; then
         cp -a "$PANEL_DIR/app/Http/Controllers/Api/FalixTerminalController.php.falix-theme.bak" "$PANEL_DIR/app/Http/Controllers/Api/FalixTerminalController.php"
+    else
+        rm -f "$PANEL_DIR/app/Http/Controllers/Api/FalixTerminalController.php"
     fi
 
     cd "$PANEL_DIR"
