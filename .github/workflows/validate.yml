@@ -18,13 +18,25 @@ jobs:
         run: |
           bash -n install.sh
           bash -n scripts/install-blueprint-bundle.sh
-      - name: Check Networking page JavaScript syntax
-        run: node --check theme/subdomain-manager.js
+          bash -n scripts/install-node-terminal.sh
+          bash -n scripts/uninstall-node-terminal.sh
+      - name: Set up PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+      - name: Check JavaScript syntax
+        run: |
+          node --check theme/subdomain-manager.js
+          node --check theme/falix-terminal.js
+          node --check node-terminal/server.js
       - name: Check PHP syntax
         run: |
           php -l scripts/manage-eggs.php
           php -l routes/falix-dns.php
           php -l app/Http/Controllers/Api/FalixDnsController.php
+          php -l routes/falix-terminal.php
+          php -l config/falix-terminal.php
+          php -l app/Http/Controllers/Api/FalixTerminalController.php
       - name: Verify Networking mutation authorization
         run: |
           test "$(grep -c '\$this->assertNetworkManager(\$request, \$server)' app/Http/Controllers/Api/FalixDnsController.php)" -ge 5
@@ -67,5 +79,15 @@ jobs:
           grep -F 'rm -f "$legacy_modrinth_js" "$legacy_modrinth_route" "$legacy_modrinth_controller"' install.sh
       - name: Verify user Networking endpoints
         run: grep -F 'network/servers' routes/falix-dns.php
+      - name: Verify container Shell authorization and wiring
+        run: |
+          grep -F "Only the server owner or a panel administrator can open the Shell" app/Http/Controllers/Api/FalixTerminalController.php
+          grep -F "FALIX_TERMINAL_SECRET" config/falix-terminal.php
+          grep -F "falix-terminal.php" install.sh
+          grep -F "theme/falix-terminal.js" install.sh
+          grep -F "ContainerType" node-terminal/server.js
+          grep -F "WorkingDir: '/home/container'" node-terminal/server.js
+          grep -F "User: containerUser" node-terminal/server.js
+          grep -F "MAX_SESSIONS" node-terminal/server.js
       - name: Verify installer invokes managed egg importer
         run: grep -F 'scripts/manage-eggs.php' install.sh
