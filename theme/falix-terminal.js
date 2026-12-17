@@ -9,7 +9,8 @@
 
     const style = document.createElement('style');
     style.textContent = `
-        #${TOOLBAR_ID}{display:flex;align-items:center;gap:6px;margin:0 0 10px 0;border-bottom:1px solid rgba(148,163,184,.18)}
+        .falix-shell-layout{display:flex;flex:1 1 0%;flex-direction:column;min-width:0;max-width:100%}
+        #${TOOLBAR_ID}{display:flex;align-items:center;gap:6px;width:100%;box-sizing:border-box;margin:0 0 10px 0;border-bottom:1px solid rgba(148,163,184,.18)}
         #${TOOLBAR_ID} button{border:0;background:transparent;color:#94a3b8;padding:9px 15px;border-bottom:2px solid transparent;font-size:13px;font-weight:600;cursor:pointer}
         #${TOOLBAR_ID} button[aria-selected="true"]{color:#f8fafc;border-bottom-color:#3b82f6}
         #${PANEL_ID}{display:none;background:#080d18;border:1px solid rgba(148,163,184,.2);border-radius:8px;overflow:hidden;min-height:480px}
@@ -138,8 +139,13 @@
         host.className = 'falix-shell-host';
         panel.append(header, host);
 
-        consoleRoot.parentElement.insertBefore(toolbar, consoleRoot);
-        consoleRoot.insertAdjacentElement('afterend', panel);
+        // Keep the tabs and console in one layout item. Inserting the tabs as a
+        // sibling of the console breaks Pterodactyl's responsive grid and can
+        // place them in a narrow column below/alongside the terminal.
+        const layout = document.createElement('div');
+        layout.className = 'falix-shell-layout';
+        consoleRoot.parentElement.insertBefore(layout, consoleRoot);
+        layout.append(toolbar, consoleRoot, panel);
 
         let terminalInstance = null;
         let fitAddon = null;
@@ -247,7 +253,8 @@
                     }
                     socket = null;
                     window.removeEventListener('resize', resizeTerminal);
-                    showStatus(event.reason || 'Shell connection closed. Click Shell to reconnect.');
+                    const detail = event.reason ? ' · ' + event.reason : '';
+                    showStatus('Shell disconnected (code ' + event.code + ')' + detail + '. Click Shell to reconnect.', event.code !== 1000);
                 };
 
                 terminalInstance.onData(data => {
