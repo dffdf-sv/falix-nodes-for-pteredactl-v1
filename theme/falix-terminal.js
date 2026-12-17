@@ -54,7 +54,7 @@ const layout=document.createElement('div');layout.className='falix-shell-layout'
 let terminalInstance=null,fitAddon=null,socket=null,controlSocket=null,opening=false,currentMode=null,preferredMode='live',maintenanceRunning=false;
 function setTab(active){consoleTab.setAttribute('aria-selected',active?'false':'true');shellTab.setAttribute('aria-selected',active?'true':'false');consoleRoot.style.display=active?'none':'';panel.style.display=active?'block':'none';tools.style.display='flex';clearButton.style.display=active?'':'none';closeButton.style.display=active?'':'none';}
 function showStatus(message,error){status.textContent=message;status.style.color=error?'#fca5a5':'#94a3b8';}
-function setMaintenanceRunning(running){maintenanceRunning=Boolean(running);maintenanceButton.textContent=maintenanceRunning?'Resume maintenance':'Start maintenance';if(!maintenanceRunning&&preferredMode==='maintenance')preferredMode='live';}
+function setMaintenanceRunning(running){maintenanceRunning=Boolean(running);maintenanceButton.textContent=maintenanceRunning?'Resume maintenance':'Start maintenance';if(maintenanceRunning)preferredMode='maintenance';else if(preferredMode==='maintenance')preferredMode='live';}
 function resizeTerminal(){if(fitAddon&&terminalInstance){try{fitAddon.fit();}catch(_){}}}
 function disconnectShell(message){
 const old=socket;socket=null;currentMode=null;
@@ -102,6 +102,14 @@ window.addEventListener('resize',resizeTerminal);
 }catch(error){host.replaceChildren();const msg=document.createElement('div');msg.className='falix-shell-message';msg.textContent=error&&error.message?error.message:'Unable to open Shell.';host.appendChild(msg);showStatus(msg.textContent,true);}
 finally{opening=false;maintenanceButton.disabled=false;}
 }
+async function refreshMaintenanceStatus(){
+try{
+const credentials=await requestToken('maintenance-status');
+const connection=new WebSocket(credentials.socket_url+'?token='+encodeURIComponent(credentials.token));
+connection.onmessage=event=>{if(typeof event.data!=='string')return;try{const msg=JSON.parse(event.data);if(typeof msg.maintenanceRunning==='boolean')setMaintenanceRunning(msg.maintenanceRunning);if(msg.message)showStatus(msg.message,false);}catch(_){}};
+connection.onerror=()=>{};
+}catch(_){}
+}
 async function stopMaintenance(){
 if(controlSocket)return;stopButton.disabled=true;
 if(currentMode==='maintenance'){disconnectShell('Stopping maintenance container…');host.replaceChildren();}
@@ -114,12 +122,13 @@ showStatus('Stopping maintenance container…');
 }catch(error){stopButton.disabled=false;showStatus(error&&error.message?error.message:'Could not stop maintenance.',true);}
 }
 setTab(false);
+refreshMaintenanceStatus();
 consoleTab.addEventListener('click',()=>{setTab(false);disconnectShell(maintenanceRunning?'Console selected. The maintenance container is still running in the background.':'Shell closed');});
 shellTab.addEventListener('click',()=>{setTab(true);openShell(preferredMode);});
 maintenanceButton.addEventListener('click',async()=>{
 preferredMode='maintenance';setTab(true);if(currentMode==='maintenance'&&socket&&socket.readyState===WebSocket.OPEN){terminalInstance&&terminalInstance.focus();return;}
 const hadSocket=Boolean(socket);disconnectShell();if(hadSocket)await new Promise(resolve=>setTimeout(resolve,200));
-setMaintenanceRunning(true);openShell('maintenance');
+openShell('maintenance');
 });
 stopButton.addEventListener('click',stopMaintenance);
 clearButton.addEventListener('click',()=>{if(terminalInstance)terminalInstance.clear();});
