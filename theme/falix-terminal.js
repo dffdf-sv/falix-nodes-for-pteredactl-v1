@@ -239,9 +239,15 @@
                 };
                 socket.onerror = () => showStatus('Could not connect to the node Shell service. Check port 8090 and its TLS certificate.', true);
                 socket.onclose = event => {
-                    if (terminalInstance) terminalInstance.writeln('\r\n\x1b[90m[Shell connection closed]\x1b[0m');
+                    if (terminalInstance) {
+                        terminalInstance.writeln('\\r\\n\\x1b[90m[Shell connection closed]\\x1b[0m');
+                        terminalInstance.dispose();
+                        terminalInstance = null;
+                        fitAddon = null;
+                    }
                     socket = null;
-                    showStatus(event.reason || 'Shell connection closed');
+                    window.removeEventListener('resize', resizeTerminal);
+                    showStatus(event.reason || 'Shell connection closed. Click Shell to reconnect.');
                 };
 
                 terminalInstance.onData(data => {
