@@ -91,6 +91,9 @@ jobs:
           grep -F "function hasUnsafeHostAccess" node-terminal/server.js
           grep -F "function ensureMaintenanceFilesDirectory" node-terminal/server.js
           grep -F "async function saveMaintenanceImage" node-terminal/server.js
+          grep -F "function migrateLegacyMaintenanceFiles" node-terminal/server.js
+          grep -F "hasCurrentSaveMount" node-terminal/server.js
+          grep -F "existing.container.remove({ force: false, v: false })" node-terminal/server.js
           grep -F "container.commit" node-terminal/server.js
           grep -F "maintenanceImageReference" node-terminal/server.js
           grep -F "savedSnapshot.reference" node-terminal/server.js
