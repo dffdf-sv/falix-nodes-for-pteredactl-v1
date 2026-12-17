@@ -89,7 +89,9 @@ jobs:
           grep -F "theme/falix-terminal.js" install.sh
           grep -F "ContainerType" node-terminal/server.js
           grep -F "function hasUnsafeHostAccess" node-terminal/server.js
-          grep -F "WorkingDir: '/home/container'" node-terminal/server.js
+          grep -F "function ensureMaintenanceFilesDirectory" node-terminal/server.js
+          grep -F "Target: '/mnt/falix-maintenance'" node-terminal/server.js
+          grep -F "WorkingDir: mode === 'maintenance' ? '/home/container/.falix-maintenance' : '/home/container'" node-terminal/server.js
           grep -F "User: '0:0'" node-terminal/server.js
           grep -F "async function createMaintenanceContainer" node-terminal/server.js
           grep -F "claims.mode" node-terminal/server.js
