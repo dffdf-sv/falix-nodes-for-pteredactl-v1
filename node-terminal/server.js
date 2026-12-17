@@ -230,6 +230,78 @@ async function saveMaintenanceImage(serverUuid, container) {
     return { reference, imageId: saved.Id, size: Number(saved.Size || 0) };
 }
 
+function maintenanceContainerCommand() {
+    return String.raw`mkdir -p /usr/local/bin /var/run/tailscale /home/container/maintenance-files
+
+cat > /usr/local/bin/falix-start-tailscaled <<'FALIX_TAILSCALED_START'
+#!/bin/sh
+SOCKET=/var/run/tailscale/tailscaled.sock
+STATE=/home/container/maintenance-files/tailscale.state
+PIDFILE=/var/run/tailscale/tailscaled.pid
+LOG=/home/container/maintenance-files/tailscaled.log
+
+[ -S "$SOCKET" ] && exit 0
+
+DAEMON=
+for candidate in /usr/sbin/tailscaled /usr/bin/tailscaled /sbin/tailscaled; do
+    if [ -x "$candidate" ]; then DAEMON="$candidate"; break; fi
+done
+if [ -z "$DAEMON" ]; then
+    echo "Tailscale is not installed yet. Install the tailscale package first."
+    exit 127
+fi
+
+if [ -r "$PIDFILE" ]; then
+    PID="$(cat "$PIDFILE" 2>/dev/null || true)"
+    if [ -n "$PID" ] && kill -0 "$PID" 2>/dev/null; then exit 0; fi
+    rm -f "$PIDFILE"
+fi
+
+if [ -c /dev/net/tun ]; then
+    TUN_MODE=tailscale0
+else
+    TUN_MODE=userspace-networking
+fi
+
+nohup "$DAEMON" --state="$STATE" --socket="$SOCKET" --tun="$TUN_MODE" >>"$LOG" 2>&1 </dev/null &
+echo $! > "$PIDFILE"
+
+attempt=0
+while [ "$attempt" -lt 8 ]; do
+    [ -S "$SOCKET" ] && exit 0
+    sleep 1
+    attempt=$((attempt + 1))
+done
+
+echo "tailscaled did not create its control socket. Recent log:"
+tail -n 30 "$LOG" 2>/dev/null || true
+exit 1
+FALIX_TAILSCALED_START
+chmod 0755 /usr/local/bin/falix-start-tailscaled
+
+cat > /usr/local/bin/tailscale <<'FALIX_TAILSCALE_WRAPPER'
+#!/bin/sh
+CLI=
+for candidate in /usr/bin/tailscale /bin/tailscale; do
+    if [ -x "$candidate" ] && [ "$candidate" != "$0" ]; then CLI="$candidate"; break; fi
+done
+if [ -z "$CLI" ]; then
+    echo "Tailscale CLI is not installed. Install the tailscale package first." >&2
+    exit 127
+fi
+/usr/local/bin/falix-start-tailscaled || exit $?
+exec "$CLI" "$@"
+FALIX_TAILSCALE_WRAPPER
+chmod 0755 /usr/local/bin/tailscale
+
+trap 'exit 0' TERM INT
+while :; do
+    /usr/local/bin/falix-start-tailscaled >/dev/null 2>&1 || true
+    sleep 5 &
+    wait $!
+done`;
+}
+
 async function createMaintenanceContainer(serverUuid, serverInfo) {
     const mounts = Array.isArray(serverInfo.Mounts) ? serverInfo.Mounts : [];
     const serverVolume = mounts.find(mount =>
@@ -256,26 +328,26 @@ async function createMaintenanceContainer(serverUuid, serverInfo) {
             && path.resolve(String(savedFilesMount.Source || '')) === path.resolve(maintenanceFilesPath)
             && savedFilesMount.RW === true);
 
-        if (hasCurrentSaveMount) {
+        const helperVersion = String((existing.info.Config && existing.info.Config.Labels || {})['com.falix.terminal.maintenance_version'] || '');
+        if (hasCurrentSaveMount && helperVersion === '2') {
             if (!existing.info.State || !existing.info.State.Running) await existing.container.start();
             const devices = Array.isArray(existing.info.HostConfig && existing.info.HostConfig.Devices) ? existing.info.HostConfig.Devices : [];
             return { container: existing.container, tunAvailable: devices.some(d => String(d.PathInContainer || '') === '/dev/net/tun'), reused: true };
         }
 
-        // Upgrade old helpers that used a separate Docker volume (or had no
-        // save mount). Move legacy save files into the server data folder,
-        // snapshot the helper apps/filesystem, then recreate it with the new bind.
+        // Upgrade earlier helpers too: save their writable filesystem, migrate
+        // any old save-volume files, then recreate with the new auto-start setup.
         if (savedFilesMount && savedFilesMount.Source
             && path.resolve(String(savedFilesMount.Source)) !== path.resolve(maintenanceFilesPath)) {
             migrateLegacyMaintenanceFiles(savedFilesMount.Source, maintenanceFilesPath);
         }
 
-        const legacySnapshot = await saveMaintenanceImage(serverUuid, existing.container);
+        const upgradeSnapshot = await saveMaintenanceImage(serverUuid, existing.container);
         if (existing.info.State && existing.info.State.Running) {
             try { await existing.container.stop({ t: 5 }); }
             catch (error) {
                 if (Number(error && error.statusCode) !== 304 && !/not running|is not running/i.test(String(error && error.message || ''))) {
-                    throw new Error('The old maintenance helper was saved as ' + legacySnapshot.reference + ', but could not be stopped for migration: ' + String(error.message || error));
+                    throw new Error('The old maintenance helper was saved as ' + upgradeSnapshot.reference + ', but could not be stopped for upgrade: ' + String(error.message || error));
                 }
             }
         }
@@ -316,11 +388,11 @@ async function createMaintenanceContainer(serverUuid, serverInfo) {
         name: maintenanceContainerName(serverUuid),
         Image: image,
         Entrypoint: ['/bin/sh', '-c'],
-        Cmd: ['trap "exit 0" TERM INT; while :; do sleep 3600 & wait $!; done'],
+        Cmd: [maintenanceContainerCommand()],
         User: '0:0',
         WorkingDir: '/home/container',
         Env: ['TERM=xterm-256color', 'COLORTERM=truecolor'],
-        Labels: { 'com.falix.terminal.temporary': 'true', 'com.falix.terminal.server_uuid': serverUuid },
+        Labels: { 'com.falix.terminal.temporary': 'true', 'com.falix.terminal.server_uuid': serverUuid, 'com.falix.terminal.maintenance_version': '2' },
         HostConfig: hostConfig
     });
     try { await helper.start(); }
@@ -483,6 +555,7 @@ async function openContainerShell(ws, claims) {
                     : 'Persistent maintenance container is running while the game server remains stopped.')
                     + ' /home/container is shared with the game server. Save your files in /home/container/maintenance-files (also available at /mnt/falix-maintenance); this folder is stored with the server files and survives Stop/Resume or helper rebuilds.'
                     + (maintenanceRestoredFromSnapshot ? ' The previous saved maintenance environment has been restored, including installed apps and packages.' : '')
+                    + ' Tailscale starts automatically when installed; tailscale up uses the saved state at /home/container/maintenance-files/tailscale.state.'
                     + (maintenanceTunAvailable ? ' /dev/net/tun is available in this helper.' : ' Host /dev/net/tun is unavailable.')
             });
         } else {
