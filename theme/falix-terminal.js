@@ -82,7 +82,7 @@ terminalInstance.writeln('Root access is confined to the container, not the Wing
 terminalInstance.writeln('Maintenance shares /home/container with the game server.\r\n');
 terminalInstance.writeln('Saved files folder: /home/container/.falix-maintenance (also /mnt/falix-maintenance).\\r\\n');
 terminalInstance.writeln('Files there remain available after Stop/Resume and helper rebuilds.\\r\\n');
-terminalInstance.writeln('Switching to Console or closing Shell keeps maintenance running. Use Stop maintenance to remove it.\r\n');
+terminalInstance.writeln('Switching to Console or closing Shell keeps maintenance running. Stop maintenance pauses it and keeps saved files.\r\n');
 const connection=new WebSocket(credentials.socket_url+'?token='+encodeURIComponent(credentials.token));socket=connection;currentMode=mode;connection.binaryType='arraybuffer';
 connection.onopen=()=>{showStatus(mode==='maintenance'?'Maintenance container · persistent · game server may stay online':'Running server container · root · closes after 30 minutes without input');if(terminalInstance)terminalInstance.focus();try{if(fitAddon)fitAddon.fit();}catch(_){}};
 connection.onmessage=event=>{
