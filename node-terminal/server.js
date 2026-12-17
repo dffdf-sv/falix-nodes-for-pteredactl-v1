@@ -108,10 +108,35 @@ function maintenanceContainerName(serverUuid) {
 }
 
 async function inspectMaintenanceContainer(serverUuid) {
-    const helper = docker.getContainer(maintenanceContainerName(serverUuid));
+    let helper = docker.getContainer(maintenanceContainerName(serverUuid));
     let info;
-    try { info = await helper.inspect(); }
-    catch (error) { if (Number(error && error.statusCode) === 404) return null; throw error; }
+    try {
+        info = await helper.inspect();
+    } catch (error) {
+        if (Number(error && error.statusCode) !== 404) throw error;
+
+        // Older builds used a random suffix in the maintenance helper name.
+        // Find that labelled helper so upgrades can resume or explicitly stop it.
+        const legacyPrefix = 'falix-maint-' + serverUuid.slice(0, 8) + '-';
+        const matches = await docker.listContainers({
+            all: true,
+            filters: {
+                label: [
+                    'com.falix.terminal.temporary=true',
+                    'com.falix.terminal.server_uuid=' + serverUuid
+                ]
+            }
+        });
+        const legacy = matches.find(item =>
+            (Array.isArray(item.Names) ? item.Names : []).some(name =>
+                String(name).replace(/^\\/+/, '').startsWith(legacyPrefix)
+            )
+        );
+        if (!legacy) return null;
+        helper = docker.getContainer(legacy.Id);
+        info = await helper.inspect();
+    }
+
     const labels = (info.Config && info.Config.Labels) || {};
     if (labels['com.falix.terminal.temporary'] !== 'true'
         || String(labels['com.falix.terminal.server_uuid'] || '').toLowerCase() !== serverUuid) {

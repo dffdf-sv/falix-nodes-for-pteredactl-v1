@@ -102,6 +102,8 @@ jobs:
           grep -F "Stop maintenance" theme/falix-terminal.js
           grep -F "maintenance-stop" app/Http/Controllers/Api/FalixTerminalController.php
           grep -F "maintenanceContainerName" node-terminal/server.js
+          grep -F "legacyPrefix" node-terminal/server.js
+          grep -F "docker.listContainers" node-terminal/server.js
           ! grep -F "Stop the game server first" node-terminal/server.js
           grep -F "The maintenance container has its own lifecycle" node-terminal/server.js
           grep -F "'mode' => $mode" app/Http/Controllers/Api/FalixTerminalController.php
