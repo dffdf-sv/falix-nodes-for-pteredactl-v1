@@ -100,8 +100,11 @@ jobs:
           grep -F "tailscale.state" node-terminal/server.js
           grep -F '"$CLI" --socket="$SOCKET" status' node-terminal/server.js
           grep -F "TUN_MODE=tailscale0" node-terminal/server.js
-          grep -F "TUN_MODE=userspace-networking" node-terminal/server.js
-          grep -F "com.falix.terminal.maintenance_version': '3'" node-terminal/server.js
+          grep -F "Full-container Tailscale exit-node routing requires /dev/net/tun" node-terminal/server.js
+          grep -F "'NET_ADMIN', 'NET_RAW'" node-terminal/server.js
+          grep -F "hostConfig.Devices = [{ PathOnHost: '/dev/net/tun'" node-terminal/server.js
+          ! grep -F "TUN_MODE=userspace-networking" node-terminal/server.js
+          grep -F "com.falix.terminal.maintenance_version': '4'" node-terminal/server.js
           grep -F "maintenanceImageReference" node-terminal/server.js
           grep -F "savedSnapshot.reference" node-terminal/server.js
           grep -F "falix-shell-mode-toggle" theme/falix-terminal.js
