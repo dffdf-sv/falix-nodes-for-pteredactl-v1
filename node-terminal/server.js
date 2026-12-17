@@ -176,8 +176,25 @@ async function createMaintenanceContainer(serverUuid, serverInfo) {
     let tunAvailable = false;
     try { tunAvailable = fs.statSync('/dev/net/tun').isCharacterDevice(); } catch (_) { tunAvailable = false; }
 
+    const maintenanceVolumeName = 'falix-maint-data-' + serverUuid;
+    try {
+        await docker.createVolume({
+            Name: maintenanceVolumeName,
+            Labels: {
+                'com.falix.terminal.maintenance-data': 'true',
+                'com.falix.terminal.server_uuid': serverUuid
+            }
+        });
+    } catch (error) {
+        // Docker returns 409 when the persistent per-server volume already exists.
+        if (Number(error && error.statusCode) !== 409) throw error;
+    }
+
     const hostConfig = {
-        Mounts: [{ Type: 'bind', Source: serverVolume.Source, Target: '/home/container', ReadOnly: false }],
+        Mounts: [
+            { Type: 'bind', Source: serverVolume.Source, Target: '/home/container', ReadOnly: false },
+            { Type: 'volume', Source: maintenanceVolumeName, Target: '/mnt/falix-maintenance', ReadOnly: false }
+        ],
         NetworkMode: networkMode,
         CapDrop: ['ALL'],
         CapAdd: ['CHOWN', 'DAC_OVERRIDE', 'FOWNER', 'FSETID', 'SETGID', 'SETUID'],
@@ -216,8 +233,9 @@ async function stopMaintenanceContainer(serverUuid) {
             if (Number(error && error.statusCode) !== 304 && !/not running|is not running/i.test(String(error && error.message || ''))) throw error;
         }
     }
-    try { await existing.container.remove({ force: true, v: false }); }
-    catch (error) { if (Number(error && error.statusCode) !== 404) throw error; }
+    // Keep the stopped container instead of removing it. Docker's writable
+    // layer contains maintenance-installed packages and files, so the next
+    // Start/Resume reuses the same filesystem.
     return true;
 }
 
@@ -277,7 +295,7 @@ async function openContainerShell(ws, claims) {
             sendJson(ws, {
                 type: 'notice',
                 maintenanceRunning: false,
-                message: stopped ? 'Maintenance container stopped and removed.' : 'No maintenance container was running.'
+                message: stopped ? 'Maintenance stopped. Its container filesystem, installed packages and /mnt/falix-maintenance files have been saved for Resume.' : 'No maintenance container was running.'
             });
             setTimeout(() => { if (ws.readyState === WebSocket.OPEN) ws.close(1000, 'Maintenance stopped'); }, 100);
             return;
@@ -336,7 +354,7 @@ async function openContainerShell(ws, claims) {
                 message: (info.State && info.State.Running
                     ? 'Persistent maintenance container is running alongside the game server.'
                     : 'Persistent maintenance container is running while the game server remains stopped.')
-                    + ' /home/container is writable and shared with the game server; other container changes are temporary.'
+                    + ' /home/container is shared with the game server. Maintenance packages and files persist when stopped; use /mnt/falix-maintenance for files that must survive even if the helper container is rebuilt.'
                     + (maintenanceTunAvailable ? ' /dev/net/tun is available in this helper.' : ' Host /dev/net/tun is unavailable.')
             });
         } else {
