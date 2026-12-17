@@ -143,6 +143,9 @@ async function createMaintenanceContainer(serverUuid, serverInfo) {
         }],
         NetworkMode: networkMode,
         CapDrop: ['ALL'],
+        // Keep root scoped to this container, but allow package managers to
+        // drop privileges to _apt and manage files in the temporary rootfs.
+        CapAdd: ['CHOWN', 'DAC_OVERRIDE', 'FOWNER', 'FSETID', 'SETGID', 'SETUID'],
         SecurityOpt: ['no-new-privileges:true'],
         PidsLimit: 128,
         Memory: 536870912,
@@ -153,7 +156,7 @@ async function createMaintenanceContainer(serverUuid, serverInfo) {
     // Optional TUN support is scoped to this helper's own network namespace.
     // NET_ADMIN is deliberately not granted on the Wings host or to the live server.
     if (tunAvailable) {
-        hostConfig.CapAdd = ['NET_ADMIN'];
+        hostConfig.CapAdd.push('NET_ADMIN', 'NET_RAW');
         hostConfig.Devices = [{
             PathOnHost: '/dev/net/tun',
             PathInContainer: '/dev/net/tun',
@@ -296,8 +299,8 @@ async function openContainerShell(ws, claims) {
             sendJson(ws, {
                 type: 'notice',
                 message: maintenanceTunAvailable
-                    ? 'Temporary maintenance container started. The game server remains stopped. /home/container is writable and persistent; other container changes are temporary. /dev/net/tun is available in this helper.'
-                    : 'Temporary maintenance container started. The game server remains stopped. /home/container is writable and persistent; other container changes are temporary. Host /dev/net/tun is unavailable.'
+                    ? 'Temporary maintenance container started with package-manager permissions. The game server remains stopped. /home/container is writable and persistent; other container changes are temporary. /dev/net/tun is available in this helper.'
+                    : 'Temporary maintenance container started with package-manager permissions. The game server remains stopped. /home/container is writable and persistent; other container changes are temporary. Host /dev/net/tun is unavailable.'
             });
         } else {
             sendJson(ws, {
