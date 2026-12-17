@@ -90,6 +90,14 @@ jobs:
           grep -F "ContainerType" node-terminal/server.js
           grep -F "function hasUnsafeHostAccess" node-terminal/server.js
           grep -F "function ensureMaintenanceFilesDirectory" node-terminal/server.js
+          grep -F "async function saveMaintenanceImage" node-terminal/server.js
+          grep -F "container.commit" node-terminal/server.js
+          grep -F "maintenanceImageReference" node-terminal/server.js
+          grep -F "savedSnapshot.reference" node-terminal/server.js
+          grep -F "falix-shell-mode-toggle" theme/falix-terminal.js
+          grep -F "serverModeButton.addEventListener" theme/falix-terminal.js
+          grep -F "maintenanceModeButton.addEventListener" theme/falix-terminal.js
+          grep -F "Save & Stop" theme/falix-terminal.js
           grep -F "Target: '/mnt/falix-maintenance'" node-terminal/server.js
           grep -F "WorkingDir: mode === 'maintenance' ? '/home/container/maintenance-files' : '/home/container'" node-terminal/server.js
           grep -F "User: '0:0'" node-terminal/server.js
@@ -100,7 +108,7 @@ jobs:
           grep -F "CapDrop: ['ALL']" node-terminal/server.js
           grep -F "CapAdd: ['CHOWN', 'DAC_OVERRIDE', 'FOWNER', 'FSETID', 'SETGID', 'SETUID']" node-terminal/server.js
           grep -F "hostConfig.CapAdd.push('NET_ADMIN', 'NET_RAW')" node-terminal/server.js
-          grep -F 'THEME_VERSION="1.9.3"' install.sh
+          grep -F 'THEME_VERSION="1.9.4"' install.sh
           grep -F "Stop maintenance" theme/falix-terminal.js
           grep -F "maintenance-stop" app/Http/Controllers/Api/FalixTerminalController.php
           grep -F "maintenanceContainerName" node-terminal/server.js
