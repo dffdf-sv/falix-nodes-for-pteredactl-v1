@@ -168,7 +168,7 @@ function ensureMaintenanceFilesDirectory(serverVolumeSource) {
     return savedFilesPath;
 }
 
-function copyMissingMaintenanceFiles(sourcePath, destinationPath) {
+function migrateLegacyMaintenanceFiles(sourcePath, destinationPath) {
     if (!sourcePath || !fs.existsSync(sourcePath)) return;
     fs.mkdirSync(destinationPath, { recursive: true, mode: 0o775 });
 
@@ -180,16 +180,19 @@ function copyMissingMaintenanceFiles(sourcePath, destinationPath) {
         let destinationInfo = null;
         try { destinationInfo = fs.lstatSync(destination); } catch (_) {}
 
-        if (!destinationInfo) {
-            fs.cpSync(source, destination, {
-                recursive: true,
-                force: false,
-                errorOnExist: true,
-                dereference: false
-            });
-        } else if (sourceInfo.isDirectory() && destinationInfo.isDirectory()) {
-            copyMissingMaintenanceFiles(source, destination);
+        if (sourceInfo.isDirectory() && destinationInfo && destinationInfo.isDirectory()) {
+            migrateLegacyMaintenanceFiles(source, destination);
+            continue;
         }
+
+        // The old /mnt volume is authoritative for paths it contains. Replace
+        // matching files, but preserve files that exist only in the new folder.
+        if (destinationInfo) fs.rmSync(destination, { recursive: true, force: true });
+        fs.cpSync(source, destination, {
+            recursive: true,
+            force: true,
+            dereference: false
+        });
     }
 }
 
@@ -244,16 +247,42 @@ async function createMaintenanceContainer(serverUuid, serverInfo) {
             && mount.Source === serverVolume.Source && mount.RW === true
         );
         if (!sharedVolume) throw new Error('The existing maintenance container is attached to a different server volume. Stop it before starting a new one.');
-        const oldSavedVolume = existingMounts.find(mount =>
-            mount && mount.Type === 'volume'
-            && mount.Destination === '/mnt/falix-maintenance'
-            && mount.Name === 'falix-maint-data-' + serverUuid
-            && mount.Source
+
+        const savedFilesMount = existingMounts.find(mount =>
+            mount && mount.Destination === '/mnt/falix-maintenance'
         );
-        if (oldSavedVolume) copyMissingMaintenanceFiles(oldSavedVolume.Source, maintenanceFilesPath);
-        if (!existing.info.State || !existing.info.State.Running) await existing.container.start();
-        const devices = Array.isArray(existing.info.HostConfig && existing.info.HostConfig.Devices) ? existing.info.HostConfig.Devices : [];
-        return { container: existing.container, tunAvailable: devices.some(d => String(d.PathInContainer || '') === '/dev/net/tun'), reused: true };
+        const hasCurrentSaveMount = Boolean(savedFilesMount
+            && savedFilesMount.Type === 'bind'
+            && path.resolve(String(savedFilesMount.Source || '')) === path.resolve(maintenanceFilesPath)
+            && savedFilesMount.RW === true);
+
+        if (hasCurrentSaveMount) {
+            if (!existing.info.State || !existing.info.State.Running) await existing.container.start();
+            const devices = Array.isArray(existing.info.HostConfig && existing.info.HostConfig.Devices) ? existing.info.HostConfig.Devices : [];
+            return { container: existing.container, tunAvailable: devices.some(d => String(d.PathInContainer || '') === '/dev/net/tun'), reused: true };
+        }
+
+        // Upgrade old helpers that used a separate Docker volume (or had no
+        // save mount). Move legacy save files into the server data folder,
+        // snapshot the helper apps/filesystem, then recreate it with the new bind.
+        if (savedFilesMount && savedFilesMount.Source
+            && path.resolve(String(savedFilesMount.Source)) !== path.resolve(maintenanceFilesPath)) {
+            migrateLegacyMaintenanceFiles(savedFilesMount.Source, maintenanceFilesPath);
+        }
+
+        const legacySnapshot = await saveMaintenanceImage(serverUuid, existing.container);
+        if (existing.info.State && existing.info.State.Running) {
+            try { await existing.container.stop({ t: 5 }); }
+            catch (error) {
+                if (Number(error && error.statusCode) !== 304 && !/not running|is not running/i.test(String(error && error.message || ''))) {
+                    throw new Error('The old maintenance helper was saved as ' + legacySnapshot.reference + ', but could not be stopped for migration: ' + String(error.message || error));
+                }
+            }
+        }
+        try { await existing.container.remove({ force: false, v: false }); }
+        catch (error) {
+            throw new Error('The old maintenance helper was saved, but could not be safely replaced: ' + String(error.message || error));
+        }
     }
 
     const savedSnapshot = await inspectSavedMaintenanceImage(serverUuid);
