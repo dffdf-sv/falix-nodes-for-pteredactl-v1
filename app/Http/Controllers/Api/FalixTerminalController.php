@@ -1,10 +1,10 @@
 <?php
 
-namespace Pterodactyl\\Http\\Controllers\\Api;
+namespace Pterodactyl\Http\Controllers\Api;
 
-use Illuminate\\Http\\Request;
-use Pterodactyl\\Http\\Controllers\\Controller;
-use Pterodactyl\\Models\\Server;
+use Illuminate\Http\Request;
+use Pterodactyl\Http\Controllers\Controller;
+use Pterodactyl\Models\Server;
 
 class FalixTerminalController extends Controller
 {
