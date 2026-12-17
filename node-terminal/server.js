@@ -231,7 +231,8 @@ async function saveMaintenanceImage(serverUuid, container) {
 }
 
 function maintenanceContainerCommand() {
-    return String.raw`mkdir -p /usr/local/bin /var/run/tailscale /home/container/maintenance-files
+    return String.raw\`mkdir -p /usr/local/bin /var/run/tailscale /home/container/maintenance-files
+chmod 0700 /home/container/maintenance-files
 
 cat > /usr/local/bin/falix-start-tailscaled <<'FALIX_TAILSCALED_START'
 #!/bin/sh
@@ -240,53 +241,80 @@ STATE=/home/container/maintenance-files/tailscale.state
 PIDFILE=/var/run/tailscale/tailscaled.pid
 LOG=/home/container/maintenance-files/tailscaled.log
 
-[ -S "$SOCKET" ] && exit 0
+CLI=
+for candidate in /usr/bin/tailscale /bin/tailscale; do
+    if [ -x "$candidate" ]; then CLI="$candidate"; break; fi
+done
+if [ -z "$CLI" ]; then
+    echo "Tailscale CLI is not installed. Install the tailscale package first."
+    exit 127
+fi
 
 DAEMON=
 for candidate in /usr/sbin/tailscaled /usr/bin/tailscaled /sbin/tailscaled; do
     if [ -x "$candidate" ]; then DAEMON="$candidate"; break; fi
 done
 if [ -z "$DAEMON" ]; then
-    echo "Tailscale is not installed yet. Install the tailscale package first."
+    echo "Tailscale daemon is not installed. Install the tailscale package first."
     exit 127
+fi
+
+# Do not trust a socket file by itself: it can remain after tailscaled crashes.
+# Ask the real CLI to contact the local API before treating the daemon as ready.
+if [ -S "$SOCKET" ] && "$CLI" --socket="$SOCKET" status >/dev/null 2>&1; then
+    exit 0
 fi
 
 if [ -r "$PIDFILE" ]; then
     PID="$(cat "$PIDFILE" 2>/dev/null || true)"
     if [ -n "$PID" ] && kill -0 "$PID" 2>/dev/null; then
         attempt=0
-        while [ "$attempt" -lt 8 ]; do
-            [ -S "$SOCKET" ] && exit 0
+        while [ "$attempt" -lt 10 ]; do
+            if [ -S "$SOCKET" ] && "$CLI" --socket="$SOCKET" status >/dev/null 2>&1; then
+                exit 0
+            fi
             sleep 1
             attempt=$((attempt + 1))
         done
         if kill -0 "$PID" 2>/dev/null; then
-            echo "tailscaled is still starting but has not created its control socket."
-            tail -n 30 "$LOG" 2>/dev/null || true
+            echo "tailscaled PID $PID is alive but its local API is not responding."
+            tail -n 40 "$LOG" 2>/dev/null || true
             exit 1
         fi
     fi
     rm -f "$PIDFILE"
 fi
 
+# Remove an orphan socket only after verifying no working daemon owns it.
+if [ -S "$SOCKET" ]; then rm -f "$SOCKET"; fi
+
 if [ -c /dev/net/tun ]; then
     TUN_MODE=tailscale0
 else
     TUN_MODE=userspace-networking
+    echo "WARNING: /dev/net/tun is unavailable. Tailscale can use userspace proxying, but it cannot route all container traffic through an exit node in this mode."
 fi
 
+umask 077
 nohup "$DAEMON" --state="$STATE" --socket="$SOCKET" --tun="$TUN_MODE" >>"$LOG" 2>&1 </dev/null &
-echo $! > "$PIDFILE"
+PID=$!
+echo "$PID" > "$PIDFILE"
 
 attempt=0
-while [ "$attempt" -lt 8 ]; do
-    [ -S "$SOCKET" ] && exit 0
+while [ "$attempt" -lt 15 ]; do
+    if [ -S "$SOCKET" ] && "$CLI" --socket="$SOCKET" status >/dev/null 2>&1; then
+        exit 0
+    fi
+    if ! kill -0 "$PID" 2>/dev/null; then
+        break
+    fi
     sleep 1
     attempt=$((attempt + 1))
 done
 
-echo "tailscaled did not create its control socket. Recent log:"
-tail -n 30 "$LOG" 2>/dev/null || true
+echo "tailscaled failed to become ready. Recent log:"
+tail -n 50 "$LOG" 2>/dev/null || true
+rm -f "$PIDFILE"
 exit 1
 FALIX_TAILSCALED_START
 chmod 0755 /usr/local/bin/falix-start-tailscaled
@@ -302,16 +330,17 @@ if [ -z "$CLI" ]; then
     exit 127
 fi
 /usr/local/bin/falix-start-tailscaled || exit $?
-exec "$CLI" "$@"
+exec "$CLI" --socket=/var/run/tailscale/tailscaled.sock "$@"
 FALIX_TAILSCALE_WRAPPER
 chmod 0755 /usr/local/bin/tailscale
 
+# Keep the daemon alive for the lifetime of the maintenance helper.
 trap 'exit 0' TERM INT
 while :; do
     /usr/local/bin/falix-start-tailscaled >/dev/null 2>&1 || true
     sleep 5 &
     wait $!
-done`;
+done\`;
 }
 
 async function createMaintenanceContainer(serverUuid, serverInfo) {
@@ -341,7 +370,7 @@ async function createMaintenanceContainer(serverUuid, serverInfo) {
             && savedFilesMount.RW === true);
 
         const helperVersion = String((existing.info.Config && existing.info.Config.Labels || {})['com.falix.terminal.maintenance_version'] || '');
-        if (hasCurrentSaveMount && helperVersion === '2') {
+        if (hasCurrentSaveMount && helperVersion === '3') {
             if (!existing.info.State || !existing.info.State.Running) await existing.container.start();
             const devices = Array.isArray(existing.info.HostConfig && existing.info.HostConfig.Devices) ? existing.info.HostConfig.Devices : [];
             return { container: existing.container, tunAvailable: devices.some(d => String(d.PathInContainer || '') === '/dev/net/tun'), reused: true };
@@ -404,7 +433,7 @@ async function createMaintenanceContainer(serverUuid, serverInfo) {
         User: '0:0',
         WorkingDir: '/home/container',
         Env: ['TERM=xterm-256color', 'COLORTERM=truecolor'],
-        Labels: { 'com.falix.terminal.temporary': 'true', 'com.falix.terminal.server_uuid': serverUuid, 'com.falix.terminal.maintenance_version': '2' },
+        Labels: { 'com.falix.terminal.temporary': 'true', 'com.falix.terminal.server_uuid': serverUuid, 'com.falix.terminal.maintenance_version': '3' },
         HostConfig: hostConfig
     });
     try { await helper.start(); }
@@ -567,7 +596,7 @@ async function openContainerShell(ws, claims) {
                     : 'Persistent maintenance container is running while the game server remains stopped.')
                     + ' /home/container is shared with the game server. Save your files in /home/container/maintenance-files (also available at /mnt/falix-maintenance); this folder is stored with the server files and survives Stop/Resume or helper rebuilds.'
                     + (maintenanceRestoredFromSnapshot ? ' The previous saved maintenance environment has been restored, including installed apps and packages.' : '')
-                    + ' Tailscale starts automatically when installed; tailscale up uses the saved state at /home/container/maintenance-files/tailscale.state.'
+                    + ' Tailscale starts automatically when installed; tailscale up and tailscale set both start or reconnect to the daemon using /home/container/maintenance-files/tailscale.state. The daemon repairs stale socket files instead of treating them as a running service.'
                     + (maintenanceTunAvailable ? ' /dev/net/tun is available in this helper.' : ' Host /dev/net/tun is unavailable.')
             });
         } else {
