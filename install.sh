@@ -412,7 +412,12 @@ PY
     else
         rm -f "$css"
     fi
-    rm -f "$assets/modrinth-manager.js" "$assets/subdomain-manager.js" "$assets/falix-terminal.js"
+    rm -f "$assets/modrinth-manager.js" "$assets/subdomain-manager.js"
+    if [[ -f "$assets/falix-terminal.js.falix-theme.bak" ]]; then
+        cp -a "$assets/falix-terminal.js.falix-theme.bak" "$assets/falix-terminal.js"
+    else
+        rm -f "$assets/falix-terminal.js"
+    fi
     rm -f "$PANEL_DIR/routes/falix-terminal.php" "$PANEL_DIR/app/Http/Controllers/Api/FalixTerminalController.php"
     if [[ -f "$PANEL_DIR/config/falix-terminal.php.falix-theme.bak" ]]; then
         cp -a "$PANEL_DIR/config/falix-terminal.php.falix-theme.bak" "$PANEL_DIR/config/falix-terminal.php"
