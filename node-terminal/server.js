@@ -290,12 +290,11 @@ fi
 # Remove an orphan socket only after verifying no working daemon owns it.
 if [ -S "$SOCKET" ]; then rm -f "$SOCKET"; fi
 
-if [ -c /dev/net/tun ]; then
-    TUN_MODE=tailscale0
-else
-    TUN_MODE=userspace-networking
-    echo "WARNING: /dev/net/tun is unavailable. Tailscale can use userspace proxying, but it cannot route all container traffic through an exit node in this mode."
+if [ ! -c /dev/net/tun ]; then
+    echo "ERROR: /dev/net/tun is missing. Full-container exit-node routing requires the TUN device."
+    exit 1
 fi
+TUN_MODE=tailscale0
 
 umask 077
 nohup "$DAEMON" --state="$STATE" --socket="$SOCKET" --tun="$TUN_MODE" >>"$LOG" 2>&1 </dev/null &
@@ -372,7 +371,7 @@ async function createMaintenanceContainer(serverUuid, serverInfo) {
             && savedFilesMount.RW === true);
 
         const helperVersion = String((existing.info.Config && existing.info.Config.Labels || {})['com.falix.terminal.maintenance_version'] || '');
-        if (hasCurrentSaveMount && helperVersion === '3') {
+        if (hasCurrentSaveMount && helperVersion === '4') {
             if (!existing.info.State || !existing.info.State.Running) await existing.container.start();
             const devices = Array.isArray(existing.info.HostConfig && existing.info.HostConfig.Devices) ? existing.info.HostConfig.Devices : [];
             return { container: existing.container, tunAvailable: devices.some(d => String(d.PathInContainer || '') === '/dev/net/tun'), reused: true };
@@ -408,6 +407,9 @@ async function createMaintenanceContainer(serverUuid, serverInfo) {
     if (/^(host|container:)/i.test(networkMode)) throw new Error('Maintenance Shell refuses host or shared-container networking for safety.');
     let tunAvailable = false;
     try { tunAvailable = fs.statSync('/dev/net/tun').isCharacterDevice(); } catch (_) { tunAvailable = false; }
+    if (!tunAvailable) {
+        throw new Error('Full-container Tailscale exit-node routing requires /dev/net/tun on this Wings node. Enable the TUN device on the host before starting Maintenance.');
+    }
 
     const hostConfig = {
         Mounts: [
@@ -416,17 +418,14 @@ async function createMaintenanceContainer(serverUuid, serverInfo) {
         ],
         NetworkMode: networkMode,
         CapDrop: ['ALL'],
-        CapAdd: ['CHOWN', 'DAC_OVERRIDE', 'FOWNER', 'FSETID', 'SETGID', 'SETUID'],
+        CapAdd: ['CHOWN', 'DAC_OVERRIDE', 'FOWNER', 'FSETID', 'SETGID', 'SETUID', 'NET_ADMIN', 'NET_RAW'],
         SecurityOpt: ['no-new-privileges:true'],
         PidsLimit: 128,
         Memory: 536870912,
         MemorySwap: 1073741824,
         RestartPolicy: { Name: 'no' }
     };
-    if (tunAvailable) {
-        hostConfig.CapAdd.push('NET_ADMIN', 'NET_RAW');
-        hostConfig.Devices = [{ PathOnHost: '/dev/net/tun', PathInContainer: '/dev/net/tun', CgroupPermissions: 'rwm' }];
-    }
+    hostConfig.Devices = [{ PathOnHost: '/dev/net/tun', PathInContainer: '/dev/net/tun', CgroupPermissions: 'rwm' }];
     const helper = await docker.createContainer({
         name: maintenanceContainerName(serverUuid),
         Image: image,
@@ -435,7 +434,7 @@ async function createMaintenanceContainer(serverUuid, serverInfo) {
         User: '0:0',
         WorkingDir: '/home/container',
         Env: ['TERM=xterm-256color', 'COLORTERM=truecolor'],
-        Labels: { 'com.falix.terminal.temporary': 'true', 'com.falix.terminal.server_uuid': serverUuid, 'com.falix.terminal.maintenance_version': '3' },
+        Labels: { 'com.falix.terminal.temporary': 'true', 'com.falix.terminal.server_uuid': serverUuid, 'com.falix.terminal.maintenance_version': '4' },
         HostConfig: hostConfig
     });
     try { await helper.start(); }
@@ -598,7 +597,7 @@ async function openContainerShell(ws, claims) {
                     : 'Persistent maintenance container is running while the game server remains stopped.')
                     + ' /home/container is shared with the game server. Save your files in /home/container/maintenance-files (also available at /mnt/falix-maintenance); this folder is stored with the server files and survives Stop/Resume or helper rebuilds.'
                     + (maintenanceRestoredFromSnapshot ? ' The previous saved maintenance environment has been restored, including installed apps and packages.' : '')
-                    + ' Tailscale starts automatically when installed; tailscale up and tailscale set both start or reconnect to the daemon using /home/container/maintenance-files/tailscale.state. The daemon repairs stale socket files instead of treating them as a running service.'
+                    + ' Tailscale runs in kernel TUN mode inside this Maintenance container. After login, set your exit node with tailscale set --exit-node=100.113.45.70; normal outbound traffic from this Maintenance container then follows the exit-node route. The selection is kept in /home/container/maintenance-files/tailscale.state.'
                     + (maintenanceTunAvailable ? ' /dev/net/tun is available in this helper.' : ' Host /dev/net/tun is unavailable.')
             });
         } else {
