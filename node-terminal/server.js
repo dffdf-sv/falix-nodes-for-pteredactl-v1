@@ -253,7 +253,19 @@ fi
 
 if [ -r "$PIDFILE" ]; then
     PID="$(cat "$PIDFILE" 2>/dev/null || true)"
-    if [ -n "$PID" ] && kill -0 "$PID" 2>/dev/null; then exit 0; fi
+    if [ -n "$PID" ] && kill -0 "$PID" 2>/dev/null; then
+        attempt=0
+        while [ "$attempt" -lt 8 ]; do
+            [ -S "$SOCKET" ] && exit 0
+            sleep 1
+            attempt=$((attempt + 1))
+        done
+        if kill -0 "$PID" 2>/dev/null; then
+            echo "tailscaled is still starting but has not created its control socket."
+            tail -n 30 "$LOG" 2>/dev/null || true
+            exit 1
+        fi
+    fi
     rm -f "$PIDFILE"
 fi
 
