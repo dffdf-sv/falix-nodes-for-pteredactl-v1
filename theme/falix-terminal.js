@@ -124,7 +124,7 @@ if(controlSocket)return;stopButton.disabled=true;
 if(currentMode==='maintenance'){disconnectShell('Stopping maintenance container…');host.replaceChildren();}
 try{
 const credentials=await requestToken('maintenance-stop');const connection=new WebSocket(credentials.socket_url+'?token='+encodeURIComponent(credentials.token));controlSocket=connection;let gotResult=false;
-connection.onmessage=event=>{if(typeof event.data!=='string')return;try{const msg=JSON.parse(event.data);if(typeof msg.maintenanceRunning==='boolean'){setMaintenanceRunning(msg.maintenanceRunning);gotResult=true;}if(msg.message)showStatus(msg.message,msg.type==='error');}catch(_){}};
+connection.onmessage=event=>{if(typeof event.data!=='string')return;try{const msg=JSON.parse(event.data);if(msg.type==='error')gotResult=true;if(typeof msg.maintenanceRunning==='boolean'){setMaintenanceRunning(msg.maintenanceRunning);gotResult=true;}if(msg.message)showStatus(msg.message,msg.type==='error');}catch(_){}};
 connection.onerror=()=>showStatus('Could not send the maintenance stop request to the node.',true);
 connection.onclose=()=>{if(controlSocket===connection)controlSocket=null;stopButton.disabled=false;if(!gotResult)showStatus('No stop confirmation was received from the node.',true);};
 showStatus('Saving installed apps and packages, then stopping maintenance…');
