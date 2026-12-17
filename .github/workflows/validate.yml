@@ -120,7 +120,8 @@ jobs:
           grep -F "NetworkMode: networkMode" node-terminal/server.js
           grep -F "CapDrop: ['ALL']" node-terminal/server.js
           grep -F "CapAdd: ['CHOWN', 'DAC_OVERRIDE', 'FOWNER', 'FSETID', 'SETGID', 'SETUID', 'NET_ADMIN', 'NET_RAW']" node-terminal/server.js
-          grep -F "hostConfig.CapAdd.push('NET_ADMIN', 'NET_RAW')" node-terminal/server.js
+          grep -F "'NET_ADMIN', 'NET_RAW'" node-terminal/server.js
+          grep -F "hostConfig.Devices = [{ PathOnHost: '/dev/net/tun'" node-terminal/server.js
           grep -F 'THEME_VERSION="1.9.5"' install.sh
           grep -F "Stop maintenance" theme/falix-terminal.js
           grep -F "maintenance-stop" app/Http/Controllers/Api/FalixTerminalController.php
