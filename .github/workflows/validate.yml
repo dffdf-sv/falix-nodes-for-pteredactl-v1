@@ -81,13 +81,19 @@ jobs:
         run: grep -F 'network/servers' routes/falix-dns.php
       - name: Verify container Shell authorization and wiring
         run: |
-          grep -F "Only the server owner or a panel administrator can open the Shell" app/Http/Controllers/Api/FalixTerminalController.php
+          grep -F "SHELL_REQUIRED_PERMISSIONS" app/Http/Controllers/Api/FalixTerminalController.php
+          grep -F "'control.console'" app/Http/Controllers/Api/FalixTerminalController.php
+          grep -F "'file.read-content'" app/Http/Controllers/Api/FalixTerminalController.php
           grep -F "FALIX_TERMINAL_SECRET" config/falix-terminal.php
           grep -F "falix-terminal.php" install.sh
           grep -F "theme/falix-terminal.js" install.sh
           grep -F "ContainerType" node-terminal/server.js
+          grep -F "function isRootContainerUser" node-terminal/server.js
+          grep -F "function hasUnsafeHostAccess" node-terminal/server.js
           grep -F "WorkingDir: '/home/container'" node-terminal/server.js
           grep -F "User: containerUser" node-terminal/server.js
           grep -F "MAX_SESSIONS" node-terminal/server.js
+          grep -F '"ws": "8.23.3"' node-terminal/package.json
+          grep -F "systemctl restart falix-terminal.service" scripts/install-node-terminal.sh
       - name: Verify installer invokes managed egg importer
         run: grep -F 'scripts/manage-eggs.php' install.sh

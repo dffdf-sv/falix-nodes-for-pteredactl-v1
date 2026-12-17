@@ -366,7 +366,7 @@ PY
     info "To activate Shell, install the node bridge on every Wings node:"
     info "  curl -fsSL $REPO_RAW/scripts/install-node-terminal.sh | sudo bash"
     info "On this panel host, the node installer secret is stored in /root/falix-terminal-secret.txt (root-only)."
-    info "The Shell tab is owner/admin-only, runs as the container's configured non-root user, and requires the server to be running."
+    info "Server owners/admins and subusers with Console plus all file permissions can use Shell; commands run inside the server container as its non-root user."
     info "Allow TCP port 8090 in each node's cloud firewall; UFW is updated automatically when active."
 }
 

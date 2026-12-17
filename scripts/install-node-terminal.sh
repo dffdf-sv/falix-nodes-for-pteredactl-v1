@@ -116,7 +116,8 @@ WantedBy=multi-user.target
 EOF
 
 systemctl daemon-reload
-systemctl enable --now falix-terminal.service
+systemctl enable falix-terminal.service
+systemctl restart falix-terminal.service
 sleep 1
 systemctl is-active --quiet falix-terminal.service || {
     journalctl -u falix-terminal.service -n 40 --no-pager >&2

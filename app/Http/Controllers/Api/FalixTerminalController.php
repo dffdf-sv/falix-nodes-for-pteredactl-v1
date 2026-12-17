@@ -9,12 +9,19 @@ use Pterodactyl\Models\Server;
 class FalixTerminalController extends Controller
 {
     /**
-     * Issue a one-use, short-lived token for a Docker Shell session.
-     *
-     * Shell access is deliberately limited to the server owner and root
-     * administrators. Pterodactyl's control.console permission is not
-     * sufficient for a shell because a shell can modify every server file.
+     * A Shell can read and change every file in the container, so a delegated
+     * user must have console access and the complete Pterodactyl file permission
+     * set. Owners and root administrators pass these checks through ServerPolicy.
      */
+    private const SHELL_REQUIRED_PERMISSIONS = [
+        'control.console',
+        'file.read',
+        'file.read-content',
+        'file.create',
+        'file.update',
+        'file.delete',
+        'file.archive',
+    ];
     public function issue(Request $request, string $identifier)
     {
         $user = $request->user();
@@ -26,11 +33,13 @@ class FalixTerminalController extends Controller
             ->first();
 
         abort_unless($server, 404, 'Server not found.');
-        abort_unless(
-            $user->root_admin || (int) $server->owner_id === (int) $user->id,
-            403,
-            'Only the server owner or a panel administrator can open the Shell.'
-        );
+        foreach (self::SHELL_REQUIRED_PERMISSIONS as $permission) {
+            abort_unless(
+                $user->can($permission, $server),
+                403,
+                'Shell requires Console permission and all server file permissions. Ask the server owner to grant the full Shell permission set.'
+            );
+        }
 
         $fqdn = strtolower(rtrim(trim((string) optional($server->node)->fqdn), '.'));
         abort_unless(

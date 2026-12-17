@@ -26,6 +26,43 @@ const docker = new Docker({ socketPath: DOCKER_SOCKET });
 const activeServers = new Set();
 const usedNonces = new Map();
 
+function isRootIdentity(value) {
+    const identity = String(value || '').trim().toLowerCase();
+    return identity === 'root' || (/^\d+$/.test(identity) && Number(identity) === 0);
+}
+
+function isRootContainerUser(value) {
+    const parts = String(value || '').trim().split(':');
+    if (!parts[0] || isRootIdentity(parts[0])) return true;
+    return parts.length > 1 && isRootIdentity(parts[1]);
+}
+
+function hasUnsafeHostAccess(info) {
+    const hostConfig = (info && info.HostConfig) || {};
+    if (hostConfig.Privileged === true) return true;
+
+    // Host namespaces weaken the boundary between a server container and its node.
+    const namespaceModes = [
+        hostConfig.PidMode,
+        hostConfig.IpcMode,
+        hostConfig.NetworkMode,
+        hostConfig.UsernsMode
+    ];
+    if (namespaceModes.some(mode => /^host(?::|$)/i.test(String(mode || '').trim()))) {
+        return true;
+    }
+
+    // Never expose a container that has the host Docker socket mounted into it.
+    const isDockerSocket = value => /(?:^|[\\/])docker\.sock$/i.test(String(value || '').trim());
+    const mounts = Array.isArray(info && info.Mounts) ? info.Mounts : [];
+    if (mounts.some(mount => isDockerSocket(mount.Source) || isDockerSocket(mount.Destination))) {
+        return true;
+    }
+
+    const binds = Array.isArray(hostConfig.Binds) ? hostConfig.Binds : [];
+    return binds.some(bind => String(bind).split(':').slice(0, 2).some(isDockerSocket));
+}
+
 function sendJson(ws, payload) {
     if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(payload));
 }
@@ -55,13 +92,13 @@ function decodeAndVerifyToken(token) {
     }
 
     const now = Math.floor(Date.now() / 1000);
-    if (!claims || !/^[0-9a-f-]{36}$/i.test(String(claims.server_uuid || ''))) {
+    if (!claims || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(claims.server_uuid || ''))) {
         throw new Error('Terminal token has no valid server UUID.');
     }
-    if (!Number.isInteger(Number(claims.exp)) || Number(claims.exp) < now || Number(claims.exp) > now + 90) {
+    if (!Number.isInteger(Number(claims.exp)) || Number(claims.exp) <= now || Number(claims.exp) > now + 90) {
         throw new Error('Terminal token has expired. Reopen the Shell tab.');
     }
-    if (!/^[a-f0-9]{32}$/i.test(String(claims.nonce || '')) || !claims.user_id) {
+    if (!/^[a-f0-9]{32}$/i.test(String(claims.nonce || '')) || !Number.isSafeInteger(Number(claims.user_id)) || Number(claims.user_id) <= 0) {
         throw new Error('Terminal token is missing required claims.');
     }
     return claims;
@@ -130,11 +167,13 @@ async function openContainerShell(ws, claims) {
         if (String(info.Config && info.Config.Hostname || '').toLowerCase() !== serverUuid) {
             throw new Error('The Docker container identity does not match this server.');
         }
+        if (hasUnsafeHostAccess(info)) {
+            throw new Error('Shell is disabled for containers using privileged mode, host namespaces, or a Docker socket mount.');
+        }
 
         const containerUser = String(info.Config && info.Config.User || '').trim();
-        const uid = containerUser.split(':')[0];
-        if (!containerUser || uid === '0' || containerUser.toLowerCase() === 'root') {
-            throw new Error('Shell access is disabled because this container does not declare a non-root user.');
+        if (isRootContainerUser(containerUser)) {
+            throw new Error('Shell access is disabled because this container does not declare a non-root user and group.');
         }
 
         exec = await container.exec({
