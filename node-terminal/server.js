@@ -193,6 +193,40 @@ function copyMissingMaintenanceFiles(sourcePath, destinationPath) {
     }
 }
 
+function maintenanceImageReference(serverUuid) {
+    return 'falix-maintenance:' + String(serverUuid).toLowerCase();
+}
+
+async function inspectSavedMaintenanceImage(serverUuid) {
+    const reference = maintenanceImageReference(serverUuid);
+    try {
+        const info = await docker.getImage(reference).inspect();
+        return { reference, info };
+    } catch (error) {
+        if (Number(error && error.statusCode) === 404) return null;
+        throw error;
+    }
+}
+
+async function saveMaintenanceImage(serverUuid, container) {
+    const reference = maintenanceImageReference(serverUuid);
+    const result = await container.commit({
+        repo: 'falix-maintenance',
+        tag: String(serverUuid).toLowerCase(),
+        comment: 'Falix maintenance save for server ' + String(serverUuid).toLowerCase(),
+        pause: true
+    });
+    if (!result || !result.Id) {
+        throw new Error('Docker did not return an image ID for the maintenance save.');
+    }
+
+    const saved = await docker.getImage(reference).inspect();
+    if (!saved.Id || String(saved.Id) !== String(result.Id)) {
+        throw new Error('The maintenance image save could not be verified. The container has not been stopped.');
+    }
+    return { reference, imageId: saved.Id, size: Number(saved.Size || 0) };
+}
+
 async function createMaintenanceContainer(serverUuid, serverInfo) {
     const mounts = Array.isArray(serverInfo.Mounts) ? serverInfo.Mounts : [];
     const serverVolume = mounts.find(mount =>
@@ -222,8 +256,10 @@ async function createMaintenanceContainer(serverUuid, serverInfo) {
         return { container: existing.container, tunAvailable: devices.some(d => String(d.PathInContainer || '') === '/dev/net/tun'), reused: true };
     }
 
-    const image = String(serverInfo.Config && serverInfo.Config.Image || '').trim();
-    if (!image) throw new Error('The server container has no Docker image configured.');
+    const savedSnapshot = await inspectSavedMaintenanceImage(serverUuid);
+    const baseImage = String(serverInfo.Config && serverInfo.Config.Image || '').trim();
+    const image = savedSnapshot ? savedSnapshot.reference : baseImage;
+    if (!image) throw new Error('The server container has no Docker image configured and no saved maintenance image exists.');
     const networkMode = String(serverInfo.HostConfig && serverInfo.HostConfig.NetworkMode || 'bridge').trim() || 'bridge';
     if (/^(host|container:)/i.test(networkMode)) throw new Error('Maintenance Shell refuses host or shared-container networking for safety.');
     let tunAvailable = false;
@@ -260,22 +296,32 @@ async function createMaintenanceContainer(serverUuid, serverInfo) {
     });
     try { await helper.start(); }
     catch (error) { try { await helper.remove({ force: true, v: false }); } catch (_) {} throw error; }
-    return { container: helper, tunAvailable, reused: false };
+    return { container: helper, tunAvailable, reused: false, restoredFromSnapshot: Boolean(savedSnapshot) };
 }
 
 async function stopMaintenanceContainer(serverUuid) {
     const existing = await inspectMaintenanceContainer(serverUuid);
-    if (!existing) return false;
+    if (!existing) {
+        const saved = await inspectSavedMaintenanceImage(serverUuid);
+        return { stopped: false, saved: Boolean(saved), image: saved && saved.reference };
+    }
+
+    // Commit the entire container writable filesystem before stopping it.
+    // Docker excludes bind-mounted server files, which are persisted separately.
+    // This captures installed apps, package databases, binaries, tools and libraries.
+    const snapshot = await saveMaintenanceImage(serverUuid, existing.container);
+
     if (existing.info.State && existing.info.State.Running) {
         try { await existing.container.stop({ t: 5 }); }
         catch (error) {
-            if (Number(error && error.statusCode) !== 304 && !/not running|is not running/i.test(String(error && error.message || ''))) throw error;
+            if (Number(error && error.statusCode) !== 304 && !/not running|is not running/i.test(String(error && error.message || ''))) {
+                throw new Error('Maintenance was saved as ' + snapshot.reference + ', but Docker could not stop the container: ' + String(error.message || error));
+            }
         }
     }
-    // Keep the stopped container instead of removing it. Docker's writable
-    // layer contains maintenance-installed packages and files, so the next
-    // Start/Resume reuses the same filesystem.
-    return true;
+
+    // Keep the stopped helper too; the image also allows recovery after rebuild.
+    return { stopped: true, saved: true, image: snapshot.reference, imageId: snapshot.imageId, size: snapshot.size };
 }
 
 async function openContainerShell(ws, claims) {
@@ -287,6 +333,7 @@ async function openContainerShell(ws, claims) {
     let finished = false;
     let exec = null;
     let maintenanceTunAvailable = false;
+    let maintenanceRestoredFromSnapshot = false;
 
     const closeShell = (reason, notify = false) => {
         if (finished) return;
@@ -321,20 +368,31 @@ async function openContainerShell(ws, claims) {
         if (mode === 'maintenance-status') {
             const existing = await inspectMaintenanceContainer(serverUuid);
             const running = Boolean(existing && existing.info.State && existing.info.State.Running);
+            const savedSnapshot = await inspectSavedMaintenanceImage(serverUuid);
             sendJson(ws, {
                 type: 'notice',
                 maintenanceRunning: running,
-                message: running ? 'Maintenance container is running and ready to resume.' : 'No maintenance container is currently running.'
+                maintenanceSaved: Boolean(savedSnapshot),
+                message: running
+                    ? 'Maintenance container is running. Use Save & Stop to save installed applications and system changes.'
+                    : savedSnapshot
+                        ? 'Maintenance is stopped. Its installed applications and system changes are saved and will be restored on Resume.'
+                        : 'No maintenance save exists yet. Use Save & Stop after installing tools or applications.'
             });
             setTimeout(() => { if (ws.readyState === WebSocket.OPEN) ws.close(1000, 'Maintenance status checked'); }, 100);
             return;
         }
         if (mode === 'maintenance-stop') {
-            const stopped = await stopMaintenanceContainer(serverUuid);
+            const result = await stopMaintenanceContainer(serverUuid);
             sendJson(ws, {
                 type: 'notice',
                 maintenanceRunning: false,
-                message: stopped ? 'Maintenance stopped. The helper filesystem and installed packages are kept for Resume; saved files in /home/container/maintenance-files remain with the server files.' : 'No maintenance container was running.'
+                maintenanceSaved: Boolean(result.saved),
+                message: result.stopped
+                    ? 'Maintenance saved to ' + result.image + ' and stopped. Installed applications, packages, system changes and files in /home/container/maintenance-files are saved for Resume.'
+                    : result.saved
+                        ? 'Maintenance is already stopped. Its installed applications, packages and system changes are saved in ' + result.image + '.'
+                        : 'No maintenance container or saved maintenance image exists.'
             });
             setTimeout(() => { if (ws.readyState === WebSocket.OPEN) ws.close(1000, 'Maintenance stopped'); }, 100);
             return;
@@ -362,6 +420,7 @@ async function openContainerShell(ws, claims) {
             // The helper shares only /home/container and may run beside the live game container.
             const maintenance = await createMaintenanceContainer(serverUuid, info);
             maintenanceTunAvailable = maintenance.tunAvailable;
+            maintenanceRestoredFromSnapshot = Boolean(maintenance.restoredFromSnapshot);
             targetContainer = maintenance.container;
         } else if (!info.State || !info.State.Running) {
             throw new Error('The server is stopped. Use Start maintenance to work on its files.');
@@ -394,6 +453,7 @@ async function openContainerShell(ws, claims) {
                     ? 'Persistent maintenance container is running alongside the game server.'
                     : 'Persistent maintenance container is running while the game server remains stopped.')
                     + ' /home/container is shared with the game server. Save your files in /home/container/maintenance-files (also available at /mnt/falix-maintenance); this folder is stored with the server files and survives Stop/Resume or helper rebuilds.'
+                    + (maintenanceRestoredFromSnapshot ? ' The previous saved maintenance environment has been restored, including installed apps and packages.' : '')
                     + (maintenanceTunAvailable ? ' /dev/net/tun is available in this helper.' : ' Host /dev/net/tun is unavailable.')
             });
         } else {
