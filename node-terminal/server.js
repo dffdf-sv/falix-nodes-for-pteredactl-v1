@@ -176,7 +176,12 @@ async function createMaintenanceContainer(serverUuid, serverInfo) {
         HostConfig: hostConfig
     });
 
-    await helper.start();
+    try {
+        await helper.start();
+    } catch (error) {
+        try { await helper.remove({ force: true, v: false }); } catch (_) {}
+        throw error;
+    }
     return { container: helper, tunAvailable };
 }
 

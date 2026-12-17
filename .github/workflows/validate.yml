@@ -92,7 +92,9 @@ jobs:
           grep -F "WorkingDir: '/home/container'" node-terminal/server.js
           grep -F "User: '0:0'" node-terminal/server.js
           grep -F "async function createMaintenanceContainer" node-terminal/server.js
+          grep -F "claims.mode" node-terminal/server.js
           grep -F "Target: '/home/container'" node-terminal/server.js
+          grep -F 'THEME_VERSION="1.9.0"' install.sh
           grep -F "NetworkMode: networkMode" node-terminal/server.js
           grep -F "CapDrop: ['ALL']" node-terminal/server.js
           grep -F "Start maintenance container" theme/falix-terminal.js

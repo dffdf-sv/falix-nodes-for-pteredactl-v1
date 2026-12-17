@@ -129,7 +129,7 @@
         actions.className = 'falix-shell-actions';
         const rootBadge = document.createElement('span');
         rootBadge.className = 'falix-shell-root-badge';
-        rootBadge.textContent = 'ROOT · CONTAINER ONLY';
+        rootBadge.textContent = 'ROOT / SUDO · CONTAINER ONLY';
         rootBadge.title = 'Root inside this server container; not root on the Wings node.';
         const maintenanceButton = document.createElement('button');
         maintenanceButton.type = 'button';
