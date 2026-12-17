@@ -40,7 +40,7 @@ const consoleTab=tabButton('Console',true),shellTab=tabButton('Shell',false);too
 const shellBar=document.createElement('div');shellBar.className='falix-shell-bar';
 const tools=document.createElement('div');tools.className='falix-shell-tools';
 const badge=document.createElement('span');badge.className='falix-shell-root-badge';badge.textContent='ROOT · CONTAINER ONLY';badge.title='Root inside this container, not root on the Wings node.';
-const maintenanceButton=document.createElement('button');maintenanceButton.type='button';maintenanceButton.textContent='Start maintenance';maintenanceButton.title='Open or resume the persistent maintenance container. Saved files are in /home/container/.falix-maintenance.';
+const maintenanceButton=document.createElement('button');maintenanceButton.type='button';maintenanceButton.textContent='Start maintenance';maintenanceButton.title='Open or resume the persistent maintenance container. Saved files are in /home/container/maintenance-files.';
 const stopButton=document.createElement('button');stopButton.type='button';stopButton.textContent='Stop maintenance';stopButton.title='Stop and remove the maintenance container.';
 const clearButton=document.createElement('button');clearButton.type='button';clearButton.textContent='Clear';
 const closeButton=document.createElement('button');closeButton.type='button';closeButton.textContent='Close Shell';
@@ -80,7 +80,7 @@ terminalInstance.writeln('\x1b[1;34mFalix Shell\x1b[0m');
 terminalInstance.writeln(mode==='maintenance'?'Persistent maintenance container: the game server can remain running.':'Commands run as root inside the running server container.');
 terminalInstance.writeln('Root access is confined to the container, not the Wings node.');
 terminalInstance.writeln('Maintenance shares /home/container with the game server.\r\n');
-terminalInstance.writeln('Saved files folder: /home/container/.falix-maintenance (also /mnt/falix-maintenance).\r\n');
+terminalInstance.writeln('Saved files folder: /home/container/maintenance-files (also /mnt/falix-maintenance).\r\n');
 terminalInstance.writeln('Files there remain available after Stop/Resume and helper rebuilds.\r\n');
 terminalInstance.writeln('Switching to Console or closing Shell keeps maintenance running. Stop maintenance pauses it and keeps saved files.\r\n');
 const connection=new WebSocket(credentials.socket_url+'?token='+encodeURIComponent(credentials.token));socket=connection;currentMode=mode;connection.binaryType='arraybuffer';
