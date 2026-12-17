@@ -129,7 +129,7 @@ async function inspectMaintenanceContainer(serverUuid) {
         });
         const legacy = matches.find(item =>
             (Array.isArray(item.Names) ? item.Names : []).some(name =>
-                String(name).replace(/^\\/+/, '').startsWith(legacyPrefix)
+                (String(name).startsWith('/') ? String(name).slice(1) : String(name)).startsWith(legacyPrefix)
             )
         );
         if (!legacy) return null;
