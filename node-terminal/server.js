@@ -90,7 +90,7 @@ function decodeAndVerifyToken(token) {
     if (!/^[a-f0-9]{32}$/i.test(String(claims.nonce || '')) || !Number.isSafeInteger(Number(claims.user_id)) || Number(claims.user_id) <= 0) {
         throw new Error('Terminal token is missing required claims.');
     }
-    if (!['live', 'maintenance', 'maintenance-stop'].includes(String(claims.mode || ''))) {
+    if (!['live', 'maintenance', 'maintenance-stop', 'maintenance-status'].includes(String(claims.mode || ''))) {
         throw new Error('Terminal token has no valid Shell mode.');
     }
     return claims;
@@ -261,6 +261,17 @@ async function openContainerShell(ws, claims) {
     };
 
     try {
+        if (mode === 'maintenance-status') {
+            const existing = await inspectMaintenanceContainer(serverUuid);
+            const running = Boolean(existing && existing.info.State && existing.info.State.Running);
+            sendJson(ws, {
+                type: 'notice',
+                maintenanceRunning: running,
+                message: running ? 'Maintenance container is running and ready to resume.' : 'No maintenance container is currently running.'
+            });
+            setTimeout(() => { if (ws.readyState === WebSocket.OPEN) ws.close(1000, 'Maintenance status checked'); }, 100);
+            return;
+        }
         if (mode === 'maintenance-stop') {
             const stopped = await stopMaintenanceContainer(serverUuid);
             sendJson(ws, {
