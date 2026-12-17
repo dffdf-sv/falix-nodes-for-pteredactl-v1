@@ -232,7 +232,7 @@ async function saveMaintenanceImage(serverUuid, container) {
 
 function maintenanceContainerCommand() {
     return String.raw`mkdir -p /usr/local/bin /var/run/tailscale /home/container/maintenance-files
-chmod 0700 /home/container/maintenance-files
+chmod 0775 /home/container/maintenance-files
 
 cat > /usr/local/bin/falix-start-tailscaled <<'FALIX_TAILSCALED_START'
 #!/bin/sh
