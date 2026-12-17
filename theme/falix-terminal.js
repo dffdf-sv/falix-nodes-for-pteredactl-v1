@@ -15,7 +15,8 @@
         #${TOOLBAR_ID} button[aria-selected="true"]{color:#f8fafc;border-bottom-color:#3b82f6}
         #${PANEL_ID}{display:none;background:#080d18;border:1px solid rgba(148,163,184,.2);border-radius:8px;overflow:hidden;min-height:480px}
         #${PANEL_ID} .falix-shell-head{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 13px;background:#111827;border-bottom:1px solid rgba(148,163,184,.16);color:#cbd5e1;font-size:12px}
-        #${PANEL_ID} .falix-shell-actions{display:flex;gap:7px;align-items:center}
+        #${PANEL_ID} .falix-shell-actions{display:flex;gap:7px;align-items:center;flex-wrap:wrap}
+        #${PANEL_ID} .falix-shell-root-badge{display:inline-flex;align-items:center;border:1px solid rgba(34,197,94,.35);border-radius:5px;padding:4px 8px;color:#86efac;font-size:10px;font-weight:800;letter-spacing:.06em}
         #${PANEL_ID} .falix-shell-actions button{background:#263449;color:#e2e8f0;border:1px solid #3a4a61;border-radius:5px;padding:5px 10px;font-size:12px;cursor:pointer}
         #${PANEL_ID} .falix-shell-actions button:hover{background:#33465f}
         #${PANEL_ID} .falix-shell-status{color:#94a3b8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -126,13 +127,21 @@
         status.textContent = 'Shell closed';
         const actions = document.createElement('div');
         actions.className = 'falix-shell-actions';
+        const rootBadge = document.createElement('span');
+        rootBadge.className = 'falix-shell-root-badge';
+        rootBadge.textContent = 'ROOT · CONTAINER ONLY';
+        rootBadge.title = 'Root inside this server container; not root on the Wings node.';
+        const maintenanceButton = document.createElement('button');
+        maintenanceButton.type = 'button';
+        maintenanceButton.textContent = 'Start maintenance container';
+        maintenanceButton.title = 'Start a temporary root container for this server’s files without starting the game server.';
         const clearButton = document.createElement('button');
         clearButton.type = 'button';
         clearButton.textContent = 'Clear';
         const closeButton = document.createElement('button');
         closeButton.type = 'button';
         closeButton.textContent = 'Close Shell';
-        actions.append(clearButton, closeButton);
+        actions.append(rootBadge, maintenanceButton, clearButton, closeButton);
         header.append(status, actions);
 
         const host = document.createElement('div');
@@ -178,11 +187,12 @@
             if (message) showStatus(message);
         }
 
-        async function openShell() {
+        async function openShell(mode = 'live') {
             if (opening || socket || terminalInstance) return;
             opening = true;
             clearButton.disabled = true;
-            showStatus('Authenticating Shell session…');
+            maintenanceButton.disabled = true;
+            showStatus(mode === 'maintenance' ? 'Starting isolated maintenance container…' : 'Authenticating root Shell session…');
             host.replaceChildren();
 
             try {
@@ -190,7 +200,8 @@
                 const response = await fetch('/api/client/falix/terminal/' + encodeURIComponent(identifier) + '/token', {
                     method: 'POST',
                     credentials: 'same-origin',
-                    headers: xsrfHeaders()
+                    headers: Object.assign(xsrfHeaders(), { 'Content-Type': 'application/json' }),
+                    body: JSON.stringify({ mode })
                 });
                 let credentials;
                 try { credentials = await response.json(); } catch (_) { credentials = {}; }
@@ -215,15 +226,20 @@
                 terminalInstance.open(host);
                 fitAddon.fit();
                 terminalInstance.writeln('\x1b[1;34mFalix Shell\x1b[0m');
-                terminalInstance.writeln('Commands run as root inside this server container only.');
-                terminalInstance.writeln('This is not root access to the Wings node or Docker host.');
+                terminalInstance.writeln(mode === 'maintenance'
+                    ? 'A temporary maintenance container is being started; the game server stays stopped.'
+                    : 'Commands run as root inside this running server container.');
+                terminalInstance.writeln('Root access is confined to the container, not the Wings node.');
+                terminalInstance.writeln('Persistent server files are under /home/container.\r\n');
                 terminalInstance.writeln('Type exit or use Close Shell to end this session.\r\n');
 
                 socket = new WebSocket(credentials.socket_url + '?token=' + encodeURIComponent(credentials.token));
                 socket.binaryType = 'arraybuffer';
 
                 socket.onopen = () => {
-                    showStatus('Connected · server user · closes after 30 minutes without input');
+                    showStatus(mode === 'maintenance'
+                        ? 'Maintenance container · root · game server remains stopped'
+                        : 'Running server container · root · closes after 30 minutes without input');
                     clearButton.disabled = false;
                     terminalInstance.focus();
                     try { fitAddon.fit(); } catch (_) {}
@@ -276,6 +292,7 @@
                 showStatus(message.textContent, true);
             } finally {
                 opening = false;
+                maintenanceButton.disabled = false;
             }
         }
 
@@ -292,7 +309,11 @@
         });
         shellTab.addEventListener('click', () => {
             setTab(true);
-            openShell();
+            openShell('live');
+        });
+        maintenanceButton.addEventListener('click', () => {
+            setTab(true);
+            openShell('maintenance');
         });
         clearButton.addEventListener('click', () => {
             if (terminalInstance) terminalInstance.clear();

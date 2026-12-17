@@ -90,6 +90,9 @@ function decodeAndVerifyToken(token) {
     if (!/^[a-f0-9]{32}$/i.test(String(claims.nonce || '')) || !Number.isSafeInteger(Number(claims.user_id)) || Number(claims.user_id) <= 0) {
         throw new Error('Terminal token is missing required claims.');
     }
+    if (!['live', 'maintenance'].includes(String(claims.mode || ''))) {
+        throw new Error('Terminal token has no valid Shell mode.');
+    }
     return claims;
 }
 
@@ -100,13 +103,109 @@ function pruneNonces() {
     }
 }
 
+async function createMaintenanceContainer(serverUuid, serverInfo) {
+    const mounts = Array.isArray(serverInfo.Mounts) ? serverInfo.Mounts : [];
+    const serverVolume = mounts.find(mount =>
+        mount &&
+        mount.Type === 'bind' &&
+        mount.Destination === '/home/container' &&
+        mount.Source &&
+        mount.RW === true
+    );
+
+    if (!serverVolume) {
+        throw new Error('Maintenance Shell needs a writable Pterodactyl /home/container bind mount. This server volume could not be verified.');
+    }
+
+    const image = String(serverInfo.Config && serverInfo.Config.Image || '').trim();
+    if (!image) throw new Error('The stopped server container has no Docker image configured.');
+
+    const originalHostConfig = serverInfo.HostConfig || {};
+    const networkMode = String(originalHostConfig.NetworkMode || 'bridge').trim() || 'bridge';
+    if (/^(host|container:)/i.test(networkMode)) {
+        throw new Error('Maintenance Shell refuses host or shared-container networking for safety.');
+    }
+
+    let tunAvailable = false;
+    try {
+        tunAvailable = fs.statSync('/dev/net/tun').isCharacterDevice();
+    } catch (_) {
+        tunAvailable = false;
+    }
+
+    const name = 'falix-maint-' + serverUuid.slice(0, 8) + '-' + crypto.randomBytes(6).toString('hex');
+    const hostConfig = {
+        Mounts: [{
+            Type: 'bind',
+            Source: serverVolume.Source,
+            Target: '/home/container',
+            ReadOnly: false
+        }],
+        NetworkMode: networkMode,
+        CapDrop: ['ALL'],
+        SecurityOpt: ['no-new-privileges:true'],
+        PidsLimit: 128,
+        Memory: 536870912,
+        MemorySwap: 1073741824,
+        RestartPolicy: { Name: 'no' }
+    };
+
+    // Optional TUN support is scoped to this helper's own network namespace.
+    // NET_ADMIN is deliberately not granted on the Wings host or to the live server.
+    if (tunAvailable) {
+        hostConfig.CapAdd = ['NET_ADMIN'];
+        hostConfig.Devices = [{
+            PathOnHost: '/dev/net/tun',
+            PathInContainer: '/dev/net/tun',
+            CgroupPermissions: 'rwm'
+        }];
+    }
+
+    const helper = await docker.createContainer({
+        name,
+        Image: image,
+        Entrypoint: ['/bin/sh', '-c'],
+        Cmd: ['trap "exit 0" TERM INT; while :; do sleep 3600 & wait $!; done'],
+        User: '0:0',
+        WorkingDir: '/home/container',
+        Env: ['TERM=xterm-256color', 'COLORTERM=truecolor'],
+        Labels: {
+            'com.falix.terminal.temporary': 'true',
+            'com.falix.terminal.server_uuid': serverUuid
+        },
+        HostConfig: hostConfig
+    });
+
+    await helper.start();
+    return { container: helper, tunAvailable };
+}
+
 async function openContainerShell(ws, claims) {
     const serverUuid = String(claims.server_uuid).toLowerCase();
+    const mode = String(claims.mode);
     let stream = null;
     let idleTimer = null;
     let pingTimer = null;
     let finished = false;
     let exec = null;
+    let maintenanceContainer = null;
+    let maintenanceTunAvailable = false;
+
+    const cleanupMaintenanceContainer = async () => {
+        if (!maintenanceContainer) return;
+        const helper = maintenanceContainer;
+        maintenanceContainer = null;
+        try {
+            await helper.stop({ t: 3 });
+        } catch (_) {
+            // It may already have stopped.
+        }
+        try {
+            await helper.remove({ force: true, v: false });
+        } catch (error) {
+            console.error('Could not remove temporary maintenance container:', error.message);
+        }
+    };
 
     const closeShell = (reason, notify = false) => {
         if (finished) return;
@@ -116,7 +215,6 @@ async function openContainerShell(ws, claims) {
         activeServers.delete(serverUuid);
 
         if (notify) sendJson(ws, { type: 'notice', message: reason });
-        // Ctrl-D asks the interactive shell to exit before the Docker attach is closed.
         try {
             if (stream && !stream.destroyed) {
                 stream.write(Buffer.from([4]));
@@ -125,6 +223,7 @@ async function openContainerShell(ws, claims) {
         } catch (_) {
             // The container or exec may already have ended.
         }
+        void cleanupMaintenanceContainer();
         if (ws.readyState === WebSocket.OPEN) {
             setTimeout(() => {
                 if (ws.readyState === WebSocket.OPEN) ws.close(1000, String(reason || 'Shell closed').slice(0, 120));
@@ -142,12 +241,8 @@ async function openContainerShell(ws, claims) {
         if (activeServers.has(serverUuid)) throw new Error('A Shell session is already open for this server.');
         activeServers.add(serverUuid);
 
-        const container = docker.getContainer(serverUuid);
-        const info = await container.inspect();
-
-        if (!info || !info.State || !info.State.Running) {
-            throw new Error('Start the server before opening its Shell. The container is not running.');
-        }
+        const serverContainer = docker.getContainer(serverUuid);
+        const info = await serverContainer.inspect();
 
         const labels = (info.Config && info.Config.Labels) || {};
         if (labels.Service !== 'Pterodactyl' || labels.ContainerType !== 'server_process') {
@@ -160,9 +255,22 @@ async function openContainerShell(ws, claims) {
             throw new Error('Shell is disabled for containers using privileged mode, host namespaces, or a Docker socket mount.');
         }
 
-        // Run as UID/GID 0 inside this container's existing namespaces.
-        // This does not make the process root on the Wings host or add capabilities.
-        exec = await container.exec({
+        let targetContainer = serverContainer;
+        if (mode === 'maintenance') {
+            if (info.State && info.State.Running) {
+                throw new Error('Stop the game server first. Maintenance Shell only starts while the normal server container is stopped.');
+            }
+            const maintenance = await createMaintenanceContainer(serverUuid, info);
+            maintenanceContainer = maintenance.container;
+            maintenanceTunAvailable = maintenance.tunAvailable;
+            targetContainer = maintenanceContainer;
+        } else if (!info.State || !info.State.Running) {
+            throw new Error('The server is stopped. Use the "Start maintenance container" button to work on its files without starting the game server.');
+        }
+
+        // UID/GID 0 is root inside the selected container only.
+        // In maintenance mode only /home/container is shared with the real server.
+        exec = await targetContainer.exec({
             Cmd: ['/bin/sh', '-l'],
             AttachStdin: true,
             AttachStdout: true,
@@ -178,6 +286,20 @@ async function openContainerShell(ws, claims) {
         pingTimer = setInterval(() => {
             if (ws.readyState === WebSocket.OPEN) ws.ping();
         }, 25000);
+
+        if (mode === 'maintenance') {
+            sendJson(ws, {
+                type: 'notice',
+                message: maintenanceTunAvailable
+                    ? 'Temporary maintenance container started. The game server remains stopped. /home/container is writable and persistent; other container changes are temporary. /dev/net/tun is available in this helper.'
+                    : 'Temporary maintenance container started. The game server remains stopped. /home/container is writable and persistent; other container changes are temporary. Host /dev/net/tun is unavailable.'
+            });
+        } else {
+            sendJson(ws, {
+                type: 'notice',
+                message: 'Connected to the running server container as root. This is not root access to the Wings node.'
+            });
+        }
 
         stream.on('data', chunk => {
             if (!finished && ws.readyState === WebSocket.OPEN) ws.send(chunk, { binary: true });
@@ -214,9 +336,10 @@ async function openContainerShell(ws, claims) {
 
         ws.on('close', () => closeShell('Shell connection closed.'));
         ws.on('error', () => closeShell('Shell connection error.'));
-        console.log('Shell opened:', serverUuid, 'user:', String(claims.user_id));
+        console.log('Shell opened:', serverUuid, 'user:', String(claims.user_id), 'mode:', mode);
     } catch (error) {
         activeServers.delete(serverUuid);
+        await cleanupMaintenanceContainer();
         console.error('Unable to open shell for', serverUuid, error.message);
         sendJson(ws, { type: 'error', message: error.message });
         setTimeout(() => {

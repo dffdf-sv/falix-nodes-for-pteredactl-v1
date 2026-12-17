@@ -91,6 +91,12 @@ jobs:
           grep -F "function hasUnsafeHostAccess" node-terminal/server.js
           grep -F "WorkingDir: '/home/container'" node-terminal/server.js
           grep -F "User: '0:0'" node-terminal/server.js
+          grep -F "async function createMaintenanceContainer" node-terminal/server.js
+          grep -F "Target: '/home/container'" node-terminal/server.js
+          grep -F "NetworkMode: networkMode" node-terminal/server.js
+          grep -F "CapDrop: ['ALL']" node-terminal/server.js
+          grep -F "Start maintenance container" theme/falix-terminal.js
+          grep -F "'mode' => $mode" app/Http/Controllers/Api/FalixTerminalController.php
           grep -F "MAX_SESSIONS" node-terminal/server.js
           grep -F '"ws": "8.23.3"' node-terminal/package.json
           grep -F "systemctl restart falix-terminal.service" scripts/install-node-terminal.sh

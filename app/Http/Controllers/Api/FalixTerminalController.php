@@ -33,6 +33,10 @@ class FalixTerminalController extends Controller
             ->first();
 
         abort_unless($server, 404, 'Server not found.');
+
+        $mode = (string) $request->input('mode', 'live');
+        abort_unless(in_array($mode, ['live', 'maintenance'], true), 422, 'Invalid Shell mode.');
+
         foreach (self::SHELL_REQUIRED_PERMISSIONS as $permission) {
             abort_unless(
                 $user->can($permission, $server),
@@ -55,6 +59,7 @@ class FalixTerminalController extends Controller
         $claims = [
             'server_uuid' => strtolower((string) $server->uuid),
             'user_id' => (int) $user->id,
+            'mode' => $mode,
             'exp' => time() + 60,
             'nonce' => bin2hex(random_bytes(16)),
         ];

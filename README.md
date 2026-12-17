@@ -75,12 +75,14 @@ The panel-side install adds a short-lived token endpoint and the Shell UI. Each 
 
 ### Behaviour and security
 
-- Shell sessions run as UID/GID `0:0` (root) **inside the specific Pterodactyl server container**, with working directory `/home/container`. This is not root on the Wings host and does not grant access to the host's Docker socket. Docker exec inherits the container's existing capabilities and namespaces; it does not add `NET_ADMIN`, TUN devices, or other host privileges.
-- The server must be running and its container image must include `/bin/sh`.
+- Shell sessions run as UID/GID `0:0` (root) **inside the selected server container**, with working directory `/home/container`. This is not root on the Wings host and does not grant access to the host's Docker socket. Live Shell inherits the running server container's existing capabilities and namespaces; it does not add host privileges.
+- For a running server, Shell opens inside its existing container. When the server is stopped, use **Start maintenance container**: this starts a temporary helper container from the same image and mounts only that server's `/home/container` data volume. It does not start the game process.
 - Server owners and root panel administrators can open Shell. A subuser can open it only when granted `control.console` plus every file permission: `file.read`, `file.read-content`, `file.create`, `file.update`, `file.delete` and `file.archive`. Users without this complete permission set are denied; the Shell tab does not grant permissions by itself.
 - Session tokens expire after 60 seconds and can only be used once. Sessions close when the browser disconnects or after 30 minutes without input.
 - The node bridge validates the Docker container name, Pterodactyl labels and server UUID before opening an exec session. It refuses privileged containers, host PID/IPC/network/user namespaces, and containers with the host Docker socket mounted.
-- Shell works with any user's Pterodactyl server that is running on a configured Wings node, provided its image includes `/bin/sh` and does not use the unsafe host-sharing settings above. Container-root access can modify all files and processes inside that server container.
+- Maintenance mode is available only while the game server is stopped. It shares `/home/container` read/write so file changes persist. The helper container is removed when the Shell session ends; changes made elsewhere in its temporary root filesystem (for example, installed OS packages under `/usr`) do not persist into the real server container.
+- The helper drops all Linux capabilities by default. When the Wings host has `/dev/net/tun`, it exposes that device and grants `NET_ADMIN` only inside the helper's isolated network namespace to support tools that need a TUN interface. It never uses host networking or mounts the host Docker socket.
+- Shell works with any user's Pterodactyl server on a configured Wings node if its image includes `/bin/sh`, its stopped container has a writable `/home/container` bind mount, and it does not use the unsafe host-sharing settings above. Container-root access can modify all shared server files.
 - The bridge runs as root on the Wings node because it needs the Docker socket. Protect `/etc/falix-terminal.env` and the panel secret; do not expose or share either one.
 - Shell command history is not yet recorded as a per-command audit log. Treat shell access as full file access for that server.
 
