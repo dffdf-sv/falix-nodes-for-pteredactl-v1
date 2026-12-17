@@ -154,7 +154,7 @@ function ensureMaintenanceFilesDirectory(serverVolumeSource) {
     const serverDataInfo = fs.statSync(serverDataPath);
     if (!serverDataInfo.isDirectory()) throw new Error('The Pterodactyl server data path is not a directory.');
 
-    const savedFilesPath = path.resolve(serverDataPath, '.falix-maintenance');
+    const savedFilesPath = path.resolve(serverDataPath, 'maintenance-files');
     if (path.dirname(savedFilesPath) !== serverDataPath) {
         throw new Error('The maintenance save folder path is invalid.');
     }
@@ -334,7 +334,7 @@ async function openContainerShell(ws, claims) {
             sendJson(ws, {
                 type: 'notice',
                 maintenanceRunning: false,
-                message: stopped ? 'Maintenance stopped. The helper filesystem and installed packages are kept for Resume; saved files in /home/container/.falix-maintenance remain with the server files.' : 'No maintenance container was running.'
+                message: stopped ? 'Maintenance stopped. The helper filesystem and installed packages are kept for Resume; saved files in /home/container/maintenance-files remain with the server files.' : 'No maintenance container was running.'
             });
             setTimeout(() => { if (ws.readyState === WebSocket.OPEN) ws.close(1000, 'Maintenance stopped'); }, 100);
             return;
@@ -376,7 +376,7 @@ async function openContainerShell(ws, claims) {
             AttachStderr: true,
             Tty: true,
             User: '0:0',
-            WorkingDir: mode === 'maintenance' ? '/home/container/.falix-maintenance' : '/home/container',
+            WorkingDir: mode === 'maintenance' ? '/home/container/maintenance-files' : '/home/container',
             Env: ['TERM=xterm-256color', 'COLORTERM=truecolor']
         });
 
@@ -393,7 +393,7 @@ async function openContainerShell(ws, claims) {
                 message: (info.State && info.State.Running
                     ? 'Persistent maintenance container is running alongside the game server.'
                     : 'Persistent maintenance container is running while the game server remains stopped.')
-                    + ' /home/container is shared with the game server. Save your files in /home/container/.falix-maintenance (also available at /mnt/falix-maintenance); this folder is stored with the server files and survives Stop/Resume or helper rebuilds.'
+                    + ' /home/container is shared with the game server. Save your files in /home/container/maintenance-files (also available at /mnt/falix-maintenance); this folder is stored with the server files and survives Stop/Resume or helper rebuilds.'
                     + (maintenanceTunAvailable ? ' /dev/net/tun is available in this helper.' : ' Host /dev/net/tun is unavailable.')
             });
         } else {
