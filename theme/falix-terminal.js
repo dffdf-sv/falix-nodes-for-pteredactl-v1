@@ -54,7 +54,7 @@ const layout=document.createElement('div');layout.className='falix-shell-layout'
 let terminalInstance=null,fitAddon=null,socket=null,controlSocket=null,opening=false,currentMode=null,preferredMode='live',maintenanceRunning=false;
 function setTab(active){consoleTab.setAttribute('aria-selected',active?'false':'true');shellTab.setAttribute('aria-selected',active?'true':'false');consoleRoot.style.display=active?'none':'';panel.style.display=active?'block':'none';tools.style.display=active?'flex':'none';}
 function showStatus(message,error){status.textContent=message;status.style.color=error?'#fca5a5':'#94a3b8';}
-function setMaintenanceRunning(running){maintenanceRunning=Boolean(running);maintenanceButton.textContent=maintenanceRunning?'Resume maintenance':'Start maintenance';}
+function setMaintenanceRunning(running){maintenanceRunning=Boolean(running);maintenanceButton.textContent=maintenanceRunning?'Resume maintenance':'Start maintenance';if(!maintenanceRunning&&preferredMode==='maintenance')preferredMode='live';}
 function resizeTerminal(){if(fitAddon&&terminalInstance){try{fitAddon.fit();}catch(_){}}}
 function disconnectShell(message){
 const old=socket;socket=null;currentMode=null;
