@@ -1,0 +1,14 @@
+{
+  "name": "falix-container-terminal",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Short-lived, signed Docker exec terminal bridge for Falix-inspired Pterodactyl panels.",
+  "main": "server.js",
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "dockerode": "4.0.7",
+    "ws": "8.18.0"
+  }
+}
