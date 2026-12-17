@@ -12,6 +12,9 @@ style.textContent=[
 '.falix-shell-tools{display:flex;align-items:center;justify-content:flex-end;gap:6px;flex:1 1 auto;flex-wrap:wrap}',
 '.falix-shell-tools button{background:#263449;color:#e2e8f0;border:1px solid #3a4a61;border-radius:5px;padding:7px 10px;font-size:12px;cursor:pointer}',
 '.falix-shell-tools button:hover{background:#33465f}',
+'.falix-shell-mode-toggle{display:inline-flex;align-items:center;gap:2px;padding:3px;border:1px solid #3a4a61;border-radius:7px;background:#111827}',
+'.falix-shell-mode-toggle button{background:transparent;border:0;border-radius:5px;padding:6px 11px;color:#94a3b8}',
+'.falix-shell-mode-toggle button[aria-pressed="true"]{background:#2563eb;color:#fff}',
 '.falix-shell-root-badge{display:inline-flex;align-items:center;border:1px solid rgba(34,197,94,.35);border-radius:5px;padding:5px 8px;color:#86efac;font-size:10px;font-weight:800;letter-spacing:.06em;white-space:nowrap}',
 '#'+PANEL_ID+'{display:none;background:#080d18;border:1px solid rgba(148,163,184,.2);border-radius:8px;overflow:hidden;min-height:480px}',
 '#'+PANEL_ID+' .falix-shell-head{display:flex;align-items:center;min-height:34px;padding:7px 13px;background:#111827;border-bottom:1px solid rgba(148,163,184,.16);color:#cbd5e1;font-size:12px}',
@@ -40,11 +43,14 @@ const consoleTab=tabButton('Console',true),shellTab=tabButton('Shell',false);too
 const shellBar=document.createElement('div');shellBar.className='falix-shell-bar';
 const tools=document.createElement('div');tools.className='falix-shell-tools';
 const badge=document.createElement('span');badge.className='falix-shell-root-badge';badge.textContent='ROOT · CONTAINER ONLY';badge.title='Root inside this container, not root on the Wings node.';
-const maintenanceButton=document.createElement('button');maintenanceButton.type='button';maintenanceButton.textContent='Start maintenance';maintenanceButton.title='Open or resume the persistent maintenance container. Saved files are in /home/container/maintenance-files.';
-const stopButton=document.createElement('button');stopButton.type='button';stopButton.textContent='Stop maintenance';stopButton.title='Stop and remove the maintenance container.';
+const modeToggle=document.createElement('div');modeToggle.className='falix-shell-mode-toggle';modeToggle.setAttribute('role','group');modeToggle.setAttribute('aria-label','Shell environment');
+const serverModeButton=document.createElement('button');serverModeButton.type='button';serverModeButton.textContent='Server';serverModeButton.setAttribute('aria-pressed','true');serverModeButton.title='Open a root Shell inside the running game server container.';
+const maintenanceModeButton=document.createElement('button');maintenanceModeButton.type='button';maintenanceModeButton.textContent='Maintenance';maintenanceModeButton.setAttribute('aria-pressed','false');maintenanceModeButton.title='Open or resume the separate maintenance environment.';
+modeToggle.append(serverModeButton,maintenanceModeButton);
+const stopButton=document.createElement('button');stopButton.type='button';stopButton.textContent='Save & Stop';stopButton.title='Save installed applications, packages and system changes to a Docker image, then stop maintenance.';
 const clearButton=document.createElement('button');clearButton.type='button';clearButton.textContent='Clear';
 const closeButton=document.createElement('button');closeButton.type='button';closeButton.textContent='Close Shell';
-tools.append(badge,maintenanceButton,stopButton,clearButton,closeButton);shellBar.append(toolbar,tools);
+tools.append(badge,modeToggle,stopButton,clearButton,closeButton);shellBar.append(toolbar,tools);
 const panel=document.createElement('section');panel.id=PANEL_ID;panel.setAttribute('role','tabpanel');
 const header=document.createElement('div');header.className='falix-shell-head';
 const status=document.createElement('div');status.className='falix-shell-status';status.textContent='Shell closed';header.append(status);
@@ -54,7 +60,8 @@ const layout=document.createElement('div');layout.className='falix-shell-layout'
 let terminalInstance=null,fitAddon=null,socket=null,controlSocket=null,opening=false,currentMode=null,preferredMode='live',maintenanceRunning=false;
 function setTab(active){consoleTab.setAttribute('aria-selected',active?'false':'true');shellTab.setAttribute('aria-selected',active?'true':'false');consoleRoot.style.display=active?'none':'';panel.style.display=active?'block':'none';tools.style.display='flex';clearButton.style.display=active?'':'none';closeButton.style.display=active?'':'none';}
 function showStatus(message,error){status.textContent=message;status.style.color=error?'#fca5a5':'#94a3b8';}
-function setMaintenanceRunning(running){maintenanceRunning=Boolean(running);maintenanceButton.textContent=maintenanceRunning?'Resume maintenance':'Start maintenance';if(maintenanceRunning)preferredMode='maintenance';else if(preferredMode==='maintenance')preferredMode='live';}
+function setMaintenanceRunning(running){maintenanceRunning=Boolean(running);}
+function setPreferredMode(mode){preferredMode=mode;serverModeButton.setAttribute('aria-pressed',mode==='live'?'true':'false');maintenanceModeButton.setAttribute('aria-pressed',mode==='maintenance'?'true':'false');}
 function resizeTerminal(){if(fitAddon&&terminalInstance){try{fitAddon.fit();}catch(_){}}}
 function disconnectShell(message){
 const old=socket;socket=null;currentMode=null;
@@ -70,7 +77,7 @@ if(!credentials.token||!credentials.socket_url)throw new Error('The panel return
 return credentials;
 }
 async function openShell(mode){
-if(opening||socket||terminalInstance)return;opening=true;maintenanceButton.disabled=true;
+if(opening||socket||terminalInstance)return;opening=true;serverModeButton.disabled=true;maintenanceModeButton.disabled=true;
 showStatus(mode==='maintenance'?'Opening persistent maintenance container…':'Authenticating root Shell session…');host.replaceChildren();
 try{
 await loadXterm();const credentials=await requestToken(mode);
@@ -82,7 +89,7 @@ terminalInstance.writeln('Root access is confined to the container, not the Wing
 terminalInstance.writeln('Maintenance shares /home/container with the game server.\r\n');
 terminalInstance.writeln('Saved files folder: /home/container/maintenance-files (also /mnt/falix-maintenance).\r\n');
 terminalInstance.writeln('Files there remain available after Stop/Resume and helper rebuilds.\r\n');
-terminalInstance.writeln('Switching to Console or closing Shell keeps maintenance running. Stop maintenance pauses it and keeps saved files.\r\n');
+terminalInstance.writeln('Switching to Console or closing Shell keeps maintenance running. Save & Stop snapshots installed apps and packages before pausing it.\r\n');
 const connection=new WebSocket(credentials.socket_url+'?token='+encodeURIComponent(credentials.token));socket=connection;currentMode=mode;connection.binaryType='arraybuffer';
 connection.onopen=()=>{showStatus(mode==='maintenance'?'Maintenance container · persistent · game server may stay online':'Running server container · root · closes after 30 minutes without input');if(terminalInstance)terminalInstance.focus();try{if(fitAddon)fitAddon.fit();}catch(_){}};
 connection.onmessage=event=>{
@@ -102,7 +109,7 @@ terminalInstance.onData(data=>{if(socket===connection&&connection.readyState===W
 terminalInstance.onResize(size=>{if(socket===connection&&connection.readyState===WebSocket.OPEN)connection.send(JSON.stringify({type:'resize',cols:size.cols,rows:size.rows}));});
 window.addEventListener('resize',resizeTerminal);
 }catch(error){host.replaceChildren();const msg=document.createElement('div');msg.className='falix-shell-message';msg.textContent=error&&error.message?error.message:'Unable to open Shell.';host.appendChild(msg);showStatus(msg.textContent,true);}
-finally{opening=false;maintenanceButton.disabled=false;}
+finally{opening=false;serverModeButton.disabled=false;maintenanceModeButton.disabled=false;}
 }
 async function refreshMaintenanceStatus(){
 try{
@@ -120,18 +127,24 @@ const credentials=await requestToken('maintenance-stop');const connection=new We
 connection.onmessage=event=>{if(typeof event.data!=='string')return;try{const msg=JSON.parse(event.data);if(typeof msg.maintenanceRunning==='boolean'){setMaintenanceRunning(msg.maintenanceRunning);gotResult=true;}if(msg.message)showStatus(msg.message,msg.type==='error');}catch(_){}};
 connection.onerror=()=>showStatus('Could not send the maintenance stop request to the node.',true);
 connection.onclose=()=>{if(controlSocket===connection)controlSocket=null;stopButton.disabled=false;if(!gotResult)showStatus('No stop confirmation was received from the node.',true);};
-showStatus('Stopping maintenance container…');
+showStatus('Saving installed apps and packages, then stopping maintenance…');
 }catch(error){stopButton.disabled=false;showStatus(error&&error.message?error.message:'Could not stop maintenance.',true);}
 }
+setPreferredMode('live');
 setTab(false);
 refreshMaintenanceStatus();
 consoleTab.addEventListener('click',()=>{setTab(false);disconnectShell(maintenanceRunning?'Console selected. The maintenance container is still running in the background.':'Shell closed');});
 shellTab.addEventListener('click',()=>{setTab(true);openShell(preferredMode);});
-maintenanceButton.addEventListener('click',async()=>{
-preferredMode='maintenance';setTab(true);if(currentMode==='maintenance'&&socket&&socket.readyState===WebSocket.OPEN){terminalInstance&&terminalInstance.focus();return;}
-const hadSocket=Boolean(socket);disconnectShell();if(hadSocket)await new Promise(resolve=>setTimeout(resolve,200));
-openShell('maintenance');
-});
+async function switchShellMode(mode){
+setPreferredMode(mode);setTab(true);
+if(opening)return;
+if(currentMode===mode&&socket&&socket.readyState===WebSocket.OPEN){terminalInstance&&terminalInstance.focus();return;}
+const hadConnection=Boolean(socket||terminalInstance);disconnectShell('Switching to '+(mode==='live'?'Server':'Maintenance')+' Shell…');
+if(hadConnection)await new Promise(resolve=>setTimeout(resolve,200));
+openShell(mode);
+}
+serverModeButton.addEventListener('click',()=>switchShellMode('live'));
+maintenanceModeButton.addEventListener('click',()=>switchShellMode('maintenance'));
 stopButton.addEventListener('click',stopMaintenance);
 clearButton.addEventListener('click',()=>{if(terminalInstance)terminalInstance.clear();});
 closeButton.addEventListener('click',()=>{disconnectShell(maintenanceRunning?'Shell closed. The maintenance container remains running; use Stop maintenance to pause it.':'Shell closed');host.replaceChildren();});
