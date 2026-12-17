@@ -9,7 +9,7 @@ style.textContent=[
 '#'+TOOLBAR_ID+'{display:flex;align-items:center;gap:6px;flex:0 0 auto;border-bottom:1px solid rgba(148,163,184,.18)}',
 '#'+TOOLBAR_ID+' button{border:0;background:transparent;color:#94a3b8;padding:9px 15px;border-bottom:2px solid transparent;font-size:13px;font-weight:600;cursor:pointer}',
 '#'+TOOLBAR_ID+' button[aria-selected="true"]{color:#f8fafc;border-bottom-color:#3b82f6}',
-'.falix-shell-tools{display:none;align-items:center;justify-content:flex-end;gap:6px;flex:1 1 auto;flex-wrap:wrap}',
+'.falix-shell-tools{display:flex;align-items:center;justify-content:flex-end;gap:6px;flex:1 1 auto;flex-wrap:wrap}',
 '.falix-shell-tools button{background:#263449;color:#e2e8f0;border:1px solid #3a4a61;border-radius:5px;padding:7px 10px;font-size:12px;cursor:pointer}',
 '.falix-shell-tools button:hover{background:#33465f}',
 '.falix-shell-root-badge{display:inline-flex;align-items:center;border:1px solid rgba(34,197,94,.35);border-radius:5px;padding:5px 8px;color:#86efac;font-size:10px;font-weight:800;letter-spacing:.06em;white-space:nowrap}',
@@ -52,7 +52,7 @@ const host=document.createElement('div');host.className='falix-shell-host';panel
 const layout=document.createElement('div');layout.className='falix-shell-layout';consoleRoot.parentElement.insertBefore(layout,consoleRoot);layout.append(shellBar,consoleRoot,panel);
 
 let terminalInstance=null,fitAddon=null,socket=null,controlSocket=null,opening=false,currentMode=null,preferredMode='live',maintenanceRunning=false;
-function setTab(active){consoleTab.setAttribute('aria-selected',active?'false':'true');shellTab.setAttribute('aria-selected',active?'true':'false');consoleRoot.style.display=active?'none':'';panel.style.display=active?'block':'none';tools.style.display=active?'flex':'none';}
+function setTab(active){consoleTab.setAttribute('aria-selected',active?'false':'true');shellTab.setAttribute('aria-selected',active?'true':'false');consoleRoot.style.display=active?'none':'';panel.style.display=active?'block':'none';tools.style.display='flex';clearButton.style.display=active?'':'none';closeButton.style.display=active?'':'none';}
 function showStatus(message,error){status.textContent=message;status.style.color=error?'#fca5a5':'#94a3b8';}
 function setMaintenanceRunning(running){maintenanceRunning=Boolean(running);maintenanceButton.textContent=maintenanceRunning?'Resume maintenance':'Start maintenance';if(!maintenanceRunning&&preferredMode==='maintenance')preferredMode='live';}
 function resizeTerminal(){if(fitAddon&&terminalInstance){try{fitAddon.fit();}catch(_){}}}
@@ -113,10 +113,11 @@ connection.onclose=()=>{if(controlSocket===connection)controlSocket=null;stopBut
 showStatus('Stopping maintenance container…');
 }catch(error){stopButton.disabled=false;showStatus(error&&error.message?error.message:'Could not stop maintenance.',true);}
 }
+setTab(false);
 consoleTab.addEventListener('click',()=>{setTab(false);disconnectShell(maintenanceRunning?'Console selected. The maintenance container is still running in the background.':'Shell closed');});
 shellTab.addEventListener('click',()=>{setTab(true);openShell(preferredMode);});
 maintenanceButton.addEventListener('click',async()=>{
-preferredMode='maintenance';if(currentMode==='maintenance'&&socket&&socket.readyState===WebSocket.OPEN){terminalInstance&&terminalInstance.focus();return;}
+preferredMode='maintenance';setTab(true);if(currentMode==='maintenance'&&socket&&socket.readyState===WebSocket.OPEN){terminalInstance&&terminalInstance.focus();return;}
 const hadSocket=Boolean(socket);disconnectShell();if(hadSocket)await new Promise(resolve=>setTimeout(resolve,200));
 setMaintenanceRunning(true);openShell('maintenance');
 });
