@@ -90,7 +90,7 @@ function decodeAndVerifyToken(token) {
     if (!/^[a-f0-9]{32}$/i.test(String(claims.nonce || '')) || !Number.isSafeInteger(Number(claims.user_id)) || Number(claims.user_id) <= 0) {
         throw new Error('Terminal token is missing required claims.');
     }
-    if (!['live', 'maintenance'].includes(String(claims.mode || ''))) {
+    if (!['live', 'maintenance', 'maintenance-stop'].includes(String(claims.mode || ''))) {
         throw new Error('Terminal token has no valid Shell mode.');
     }
     return claims;
@@ -103,48 +103,58 @@ function pruneNonces() {
     }
 }
 
+function maintenanceContainerName(serverUuid) {
+    return 'falix-maint-' + String(serverUuid).toLowerCase();
+}
+
+async function inspectMaintenanceContainer(serverUuid) {
+    const helper = docker.getContainer(maintenanceContainerName(serverUuid));
+    let info;
+    try { info = await helper.inspect(); }
+    catch (error) { if (Number(error && error.statusCode) === 404) return null; throw error; }
+    const labels = (info.Config && info.Config.Labels) || {};
+    if (labels['com.falix.terminal.temporary'] !== 'true'
+        || String(labels['com.falix.terminal.server_uuid'] || '').toLowerCase() !== serverUuid) {
+        throw new Error('The reserved maintenance-container name is occupied by an unverified Docker container.');
+    }
+    if (hasUnsafeHostAccess(info)) throw new Error('The existing maintenance container failed the isolation checks.');
+    const networkMode = String(info.HostConfig && info.HostConfig.NetworkMode || '').trim();
+    if (/^(host|container:)/i.test(networkMode)) throw new Error('The existing maintenance container uses an unsafe network mode.');
+    return { container: helper, info };
+}
+
 async function createMaintenanceContainer(serverUuid, serverInfo) {
     const mounts = Array.isArray(serverInfo.Mounts) ? serverInfo.Mounts : [];
     const serverVolume = mounts.find(mount =>
-        mount &&
-        mount.Type === 'bind' &&
-        mount.Destination === '/home/container' &&
-        mount.Source &&
-        mount.RW === true
+        mount && mount.Type === 'bind' && mount.Destination === '/home/container'
+        && mount.Source && mount.RW === true
     );
+    if (!serverVolume) throw new Error('Maintenance Shell needs a writable Pterodactyl /home/container bind mount. This server volume could not be verified.');
 
-    if (!serverVolume) {
-        throw new Error('Maintenance Shell needs a writable Pterodactyl /home/container bind mount. This server volume could not be verified.');
+    const existing = await inspectMaintenanceContainer(serverUuid);
+    if (existing) {
+        const existingMounts = Array.isArray(existing.info.Mounts) ? existing.info.Mounts : [];
+        const sharedVolume = existingMounts.some(mount =>
+            mount && mount.Type === 'bind' && mount.Destination === '/home/container'
+            && mount.Source === serverVolume.Source && mount.RW === true
+        );
+        if (!sharedVolume) throw new Error('The existing maintenance container is attached to a different server volume. Stop it before starting a new one.');
+        if (!existing.info.State || !existing.info.State.Running) await existing.container.start();
+        const devices = Array.isArray(existing.info.HostConfig && existing.info.HostConfig.Devices) ? existing.info.HostConfig.Devices : [];
+        return { container: existing.container, tunAvailable: devices.some(d => String(d.PathInContainer || '') === '/dev/net/tun'), reused: true };
     }
 
     const image = String(serverInfo.Config && serverInfo.Config.Image || '').trim();
-    if (!image) throw new Error('The stopped server container has no Docker image configured.');
-
-    const originalHostConfig = serverInfo.HostConfig || {};
-    const networkMode = String(originalHostConfig.NetworkMode || 'bridge').trim() || 'bridge';
-    if (/^(host|container:)/i.test(networkMode)) {
-        throw new Error('Maintenance Shell refuses host or shared-container networking for safety.');
-    }
-
+    if (!image) throw new Error('The server container has no Docker image configured.');
+    const networkMode = String(serverInfo.HostConfig && serverInfo.HostConfig.NetworkMode || 'bridge').trim() || 'bridge';
+    if (/^(host|container:)/i.test(networkMode)) throw new Error('Maintenance Shell refuses host or shared-container networking for safety.');
     let tunAvailable = false;
-    try {
-        tunAvailable = fs.statSync('/dev/net/tun').isCharacterDevice();
-    } catch (_) {
-        tunAvailable = false;
-    }
+    try { tunAvailable = fs.statSync('/dev/net/tun').isCharacterDevice(); } catch (_) { tunAvailable = false; }
 
-    const name = 'falix-maint-' + serverUuid.slice(0, 8) + '-' + crypto.randomBytes(6).toString('hex');
     const hostConfig = {
-        Mounts: [{
-            Type: 'bind',
-            Source: serverVolume.Source,
-            Target: '/home/container',
-            ReadOnly: false
-        }],
+        Mounts: [{ Type: 'bind', Source: serverVolume.Source, Target: '/home/container', ReadOnly: false }],
         NetworkMode: networkMode,
         CapDrop: ['ALL'],
-        // Keep root scoped to this container, but allow package managers to
-        // drop privileges to _apt and manage files in the temporary rootfs.
         CapAdd: ['CHOWN', 'DAC_OVERRIDE', 'FOWNER', 'FSETID', 'SETGID', 'SETUID'],
         SecurityOpt: ['no-new-privileges:true'],
         PidsLimit: 128,
@@ -152,40 +162,38 @@ async function createMaintenanceContainer(serverUuid, serverInfo) {
         MemorySwap: 1073741824,
         RestartPolicy: { Name: 'no' }
     };
-
-    // Optional TUN support is scoped to this helper's own network namespace.
-    // NET_ADMIN is deliberately not granted on the Wings host or to the live server.
     if (tunAvailable) {
         hostConfig.CapAdd.push('NET_ADMIN', 'NET_RAW');
-        hostConfig.Devices = [{
-            PathOnHost: '/dev/net/tun',
-            PathInContainer: '/dev/net/tun',
-            CgroupPermissions: 'rwm'
-        }];
+        hostConfig.Devices = [{ PathOnHost: '/dev/net/tun', PathInContainer: '/dev/net/tun', CgroupPermissions: 'rwm' }];
     }
-
     const helper = await docker.createContainer({
-        name,
+        name: maintenanceContainerName(serverUuid),
         Image: image,
         Entrypoint: ['/bin/sh', '-c'],
         Cmd: ['trap "exit 0" TERM INT; while :; do sleep 3600 & wait $!; done'],
         User: '0:0',
         WorkingDir: '/home/container',
         Env: ['TERM=xterm-256color', 'COLORTERM=truecolor'],
-        Labels: {
-            'com.falix.terminal.temporary': 'true',
-            'com.falix.terminal.server_uuid': serverUuid
-        },
+        Labels: { 'com.falix.terminal.temporary': 'true', 'com.falix.terminal.server_uuid': serverUuid },
         HostConfig: hostConfig
     });
+    try { await helper.start(); }
+    catch (error) { try { await helper.remove({ force: true, v: false }); } catch (_) {} throw error; }
+    return { container: helper, tunAvailable, reused: false };
+}
 
-    try {
-        await helper.start();
-    } catch (error) {
-        try { await helper.remove({ force: true, v: false }); } catch (_) {}
-        throw error;
+async function stopMaintenanceContainer(serverUuid) {
+    const existing = await inspectMaintenanceContainer(serverUuid);
+    if (!existing) return false;
+    if (existing.info.State && existing.info.State.Running) {
+        try { await existing.container.stop({ t: 5 }); }
+        catch (error) {
+            if (Number(error && error.statusCode) !== 304 && !/not running|is not running/i.test(String(error && error.message || ''))) throw error;
+        }
     }
-    return { container: helper, tunAvailable };
+    try { await existing.container.remove({ force: true, v: false }); }
+    catch (error) { if (Number(error && error.statusCode) !== 404) throw error; }
+    return true;
 }
 
 async function openContainerShell(ws, claims) {
@@ -196,24 +204,7 @@ async function openContainerShell(ws, claims) {
     let pingTimer = null;
     let finished = false;
     let exec = null;
-    let maintenanceContainer = null;
     let maintenanceTunAvailable = false;
-
-    const cleanupMaintenanceContainer = async () => {
-        if (!maintenanceContainer) return;
-        const helper = maintenanceContainer;
-        maintenanceContainer = null;
-        try {
-            await helper.stop({ t: 3 });
-        } catch (_) {
-            // It may already have stopped.
-        }
-        try {
-            await helper.remove({ force: true, v: false });
-        } catch (error) {
-            console.error('Could not remove temporary maintenance container:', error.message);
-        }
-    };
 
     const closeShell = (reason, notify = false) => {
         if (finished) return;
@@ -231,7 +222,7 @@ async function openContainerShell(ws, claims) {
         } catch (_) {
             // The container or exec may already have ended.
         }
-        void cleanupMaintenanceContainer();
+        // The maintenance container has its own lifecycle and survives this WebSocket closing.
         if (ws.readyState === WebSocket.OPEN) {
             setTimeout(() => {
                 if (ws.readyState === WebSocket.OPEN) ws.close(1000, String(reason || 'Shell closed').slice(0, 120));
@@ -245,6 +236,16 @@ async function openContainerShell(ws, claims) {
     };
 
     try {
+        if (mode === 'maintenance-stop') {
+            const stopped = await stopMaintenanceContainer(serverUuid);
+            sendJson(ws, {
+                type: 'notice',
+                maintenanceRunning: false,
+                message: stopped ? 'Maintenance container stopped and removed.' : 'No maintenance container was running.'
+            });
+            setTimeout(() => { if (ws.readyState === WebSocket.OPEN) ws.close(1000, 'Maintenance stopped'); }, 100);
+            return;
+        }
         if (activeServers.size >= MAX_SESSIONS) throw new Error('The node has reached its active Shell session limit.');
         if (activeServers.has(serverUuid)) throw new Error('A Shell session is already open for this server.');
         activeServers.add(serverUuid);
@@ -265,15 +266,12 @@ async function openContainerShell(ws, claims) {
 
         let targetContainer = serverContainer;
         if (mode === 'maintenance') {
-            if (info.State && info.State.Running) {
-                throw new Error('Stop the game server first. Maintenance Shell only starts while the normal server container is stopped.');
-            }
+            // The helper shares only /home/container and may run beside the live game container.
             const maintenance = await createMaintenanceContainer(serverUuid, info);
-            maintenanceContainer = maintenance.container;
             maintenanceTunAvailable = maintenance.tunAvailable;
-            targetContainer = maintenanceContainer;
+            targetContainer = maintenance.container;
         } else if (!info.State || !info.State.Running) {
-            throw new Error('The server is stopped. Use the "Start maintenance container" button to work on its files without starting the game server.');
+            throw new Error('The server is stopped. Use Start maintenance to work on its files.');
         }
 
         // UID/GID 0 is root inside the selected container only.
@@ -298,9 +296,12 @@ async function openContainerShell(ws, claims) {
         if (mode === 'maintenance') {
             sendJson(ws, {
                 type: 'notice',
-                message: maintenanceTunAvailable
-                    ? 'Temporary maintenance container started with package-manager permissions. The game server remains stopped. /home/container is writable and persistent; other container changes are temporary. /dev/net/tun is available in this helper.'
-                    : 'Temporary maintenance container started with package-manager permissions. The game server remains stopped. /home/container is writable and persistent; other container changes are temporary. Host /dev/net/tun is unavailable.'
+                maintenanceRunning: true,
+                message: (info.State && info.State.Running
+                    ? 'Persistent maintenance container is running alongside the game server.'
+                    : 'Persistent maintenance container is running while the game server remains stopped.')
+                    + ' /home/container is writable and shared with the game server; other container changes are temporary.'
+                    + (maintenanceTunAvailable ? ' /dev/net/tun is available in this helper.' : ' Host /dev/net/tun is unavailable.')
             });
         } else {
             sendJson(ws, {
@@ -346,8 +347,7 @@ async function openContainerShell(ws, claims) {
         ws.on('error', () => closeShell('Shell connection error.'));
         console.log('Shell opened:', serverUuid, 'user:', String(claims.user_id), 'mode:', mode);
     } catch (error) {
-        activeServers.delete(serverUuid);
-        await cleanupMaintenanceContainer();
+        if (mode !== 'maintenance-stop') activeServers.delete(serverUuid);
         console.error('Unable to open shell for', serverUuid, error.message);
         sendJson(ws, { type: 'error', message: error.message });
         setTimeout(() => {

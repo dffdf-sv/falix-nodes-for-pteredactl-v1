@@ -98,8 +98,12 @@ jobs:
           grep -F "CapDrop: ['ALL']" node-terminal/server.js
           grep -F "CapAdd: ['CHOWN', 'DAC_OVERRIDE', 'FOWNER', 'FSETID', 'SETGID', 'SETUID']" node-terminal/server.js
           grep -F "hostConfig.CapAdd.push('NET_ADMIN', 'NET_RAW')" node-terminal/server.js
-          grep -F 'THEME_VERSION="1.9.1"' install.sh
-          grep -F "Start maintenance container" theme/falix-terminal.js
+          grep -F 'THEME_VERSION="1.9.2"' install.sh
+          grep -F "Stop maintenance" theme/falix-terminal.js
+          grep -F "maintenance-stop" app/Http/Controllers/Api/FalixTerminalController.php
+          grep -F "maintenanceContainerName" node-terminal/server.js
+          ! grep -F "Stop the game server first" node-terminal/server.js
+          grep -F "The maintenance container has its own lifecycle" node-terminal/server.js
           grep -F "'mode' => $mode" app/Http/Controllers/Api/FalixTerminalController.php
           grep -F "MAX_SESSIONS" node-terminal/server.js
           grep -F '"ws": "8.23.3"' node-terminal/package.json

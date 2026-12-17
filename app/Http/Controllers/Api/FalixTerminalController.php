@@ -35,7 +35,7 @@ class FalixTerminalController extends Controller
         abort_unless($server, 404, 'Server not found.');
 
         $mode = (string) $request->input('mode', 'live');
-        abort_unless(in_array($mode, ['live', 'maintenance'], true), 422, 'Invalid Shell mode.');
+        abort_unless(in_array($mode, ['live', 'maintenance', 'maintenance-stop'], true), 422, 'Invalid Shell mode.');
 
         foreach (self::SHELL_REQUIRED_PERMISSIONS as $permission) {
             abort_unless(
