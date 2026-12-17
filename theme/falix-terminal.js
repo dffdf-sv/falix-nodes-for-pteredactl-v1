@@ -40,7 +40,7 @@ const consoleTab=tabButton('Console',true),shellTab=tabButton('Shell',false);too
 const shellBar=document.createElement('div');shellBar.className='falix-shell-bar';
 const tools=document.createElement('div');tools.className='falix-shell-tools';
 const badge=document.createElement('span');badge.className='falix-shell-root-badge';badge.textContent='ROOT · CONTAINER ONLY';badge.title='Root inside this container, not root on the Wings node.';
-const maintenanceButton=document.createElement('button');maintenanceButton.type='button';maintenanceButton.textContent='Start maintenance';maintenanceButton.title='Open or resume the persistent maintenance container.';
+const maintenanceButton=document.createElement('button');maintenanceButton.type='button';maintenanceButton.textContent='Start maintenance';maintenanceButton.title='Open or resume the persistent maintenance container. Saved files are in /home/container/.falix-maintenance.';
 const stopButton=document.createElement('button');stopButton.type='button';stopButton.textContent='Stop maintenance';stopButton.title='Stop and remove the maintenance container.';
 const clearButton=document.createElement('button');clearButton.type='button';clearButton.textContent='Clear';
 const closeButton=document.createElement('button');closeButton.type='button';closeButton.textContent='Close Shell';
@@ -80,6 +80,8 @@ terminalInstance.writeln('\x1b[1;34mFalix Shell\x1b[0m');
 terminalInstance.writeln(mode==='maintenance'?'Persistent maintenance container: the game server can remain running.':'Commands run as root inside the running server container.');
 terminalInstance.writeln('Root access is confined to the container, not the Wings node.');
 terminalInstance.writeln('Maintenance shares /home/container with the game server.\r\n');
+terminalInstance.writeln('Saved files folder: /home/container/.falix-maintenance (also /mnt/falix-maintenance).\\r\\n');
+terminalInstance.writeln('Files there remain available after Stop/Resume and helper rebuilds.\\r\\n');
 terminalInstance.writeln('Switching to Console or closing Shell keeps maintenance running. Use Stop maintenance to remove it.\r\n');
 const connection=new WebSocket(credentials.socket_url+'?token='+encodeURIComponent(credentials.token));socket=connection;currentMode=mode;connection.binaryType='arraybuffer';
 connection.onopen=()=>{showStatus(mode==='maintenance'?'Maintenance container · persistent · game server may stay online':'Running server container · root · closes after 30 minutes without input');if(terminalInstance)terminalInstance.focus();try{if(fitAddon)fitAddon.fit();}catch(_){}};
@@ -132,7 +134,7 @@ openShell('maintenance');
 });
 stopButton.addEventListener('click',stopMaintenance);
 clearButton.addEventListener('click',()=>{if(terminalInstance)terminalInstance.clear();});
-closeButton.addEventListener('click',()=>{disconnectShell(maintenanceRunning?'Shell closed. The maintenance container remains running; use Stop maintenance to remove it.':'Shell closed');host.replaceChildren();});
+closeButton.addEventListener('click',()=>{disconnectShell(maintenanceRunning?'Shell closed. The maintenance container remains running; use Stop maintenance to pause it.':'Shell closed');host.replaceChildren();});
 const cleanupTimer=window.setInterval(()=>{if(!shellBar.isConnected){disconnectShell('Shell view detached');if(controlSocket){try{controlSocket.close();}catch(_){}controlSocket=null;}window.clearInterval(cleanupTimer);}},1000);
 }
 const start=()=>{attachShellTabs();if(!observer&&document.body){observer=new MutationObserver(()=>attachShellTabs());observer.observe(document.body,{childList:true,subtree:true});}};
