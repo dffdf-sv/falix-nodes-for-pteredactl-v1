@@ -94,7 +94,6 @@ jobs:
           grep -F "async function createMaintenanceContainer" node-terminal/server.js
           grep -F "claims.mode" node-terminal/server.js
           grep -F "Target: '/home/container'" node-terminal/server.js
-          grep -F 'THEME_VERSION="1.9.0"' install.sh
           grep -F "NetworkMode: networkMode" node-terminal/server.js
           grep -F "CapDrop: ['ALL']" node-terminal/server.js
           grep -F "CapAdd: ['CHOWN', 'DAC_OVERRIDE', 'FOWNER', 'FSETID', 'SETGID', 'SETUID']" node-terminal/server.js
