@@ -2,6 +2,7 @@
 
 const crypto = require('node:crypto');
 const fs = require('node:fs');
+const path = require('node:path');
 const https = require('node:https');
 const Docker = require('dockerode');
 const WebSocket = require('ws');
@@ -148,6 +149,50 @@ async function inspectMaintenanceContainer(serverUuid) {
     return { container: helper, info };
 }
 
+function ensureMaintenanceFilesDirectory(serverVolumeSource) {
+    const serverDataPath = path.resolve(String(serverVolumeSource || ''));
+    const serverDataInfo = fs.statSync(serverDataPath);
+    if (!serverDataInfo.isDirectory()) throw new Error('The Pterodactyl server data path is not a directory.');
+
+    const savedFilesPath = path.resolve(serverDataPath, '.falix-maintenance');
+    if (path.dirname(savedFilesPath) !== serverDataPath) {
+        throw new Error('The maintenance save folder path is invalid.');
+    }
+
+    fs.mkdirSync(savedFilesPath, { recursive: true, mode: 0o775 });
+    try { fs.chownSync(savedFilesPath, serverDataInfo.uid, serverDataInfo.gid); }
+    catch (error) {
+        if (!['EPERM', 'EINVAL'].includes(String(error && error.code || ''))) throw error;
+    }
+    fs.chmodSync(savedFilesPath, 0o775);
+    return savedFilesPath;
+}
+
+function copyMissingMaintenanceFiles(sourcePath, destinationPath) {
+    if (!sourcePath || !fs.existsSync(sourcePath)) return;
+    fs.mkdirSync(destinationPath, { recursive: true, mode: 0o775 });
+
+    for (const name of fs.readdirSync(sourcePath)) {
+        const source = path.join(sourcePath, name);
+        const destination = path.join(destinationPath, name);
+        let sourceInfo;
+        try { sourceInfo = fs.lstatSync(source); } catch (_) { continue; }
+        let destinationInfo = null;
+        try { destinationInfo = fs.lstatSync(destination); } catch (_) {}
+
+        if (!destinationInfo) {
+            fs.cpSync(source, destination, {
+                recursive: true,
+                force: false,
+                errorOnExist: true,
+                dereference: false
+            });
+        } else if (sourceInfo.isDirectory() && destinationInfo.isDirectory()) {
+            copyMissingMaintenanceFiles(source, destination);
+        }
+    }
+}
+
 async function createMaintenanceContainer(serverUuid, serverInfo) {
     const mounts = Array.isArray(serverInfo.Mounts) ? serverInfo.Mounts : [];
     const serverVolume = mounts.find(mount =>
@@ -155,6 +200,7 @@ async function createMaintenanceContainer(serverUuid, serverInfo) {
         && mount.Source && mount.RW === true
     );
     if (!serverVolume) throw new Error('Maintenance Shell needs a writable Pterodactyl /home/container bind mount. This server volume could not be verified.');
+    const maintenanceFilesPath = ensureMaintenanceFilesDirectory(serverVolume.Source);
 
     const existing = await inspectMaintenanceContainer(serverUuid);
     if (existing) {
@@ -164,6 +210,13 @@ async function createMaintenanceContainer(serverUuid, serverInfo) {
             && mount.Source === serverVolume.Source && mount.RW === true
         );
         if (!sharedVolume) throw new Error('The existing maintenance container is attached to a different server volume. Stop it before starting a new one.');
+        const oldSavedVolume = existingMounts.find(mount =>
+            mount && mount.Type === 'volume'
+            && mount.Destination === '/mnt/falix-maintenance'
+            && mount.Name === 'falix-maint-data-' + serverUuid
+            && mount.Source
+        );
+        if (oldSavedVolume) copyMissingMaintenanceFiles(oldSavedVolume.Source, maintenanceFilesPath);
         if (!existing.info.State || !existing.info.State.Running) await existing.container.start();
         const devices = Array.isArray(existing.info.HostConfig && existing.info.HostConfig.Devices) ? existing.info.HostConfig.Devices : [];
         return { container: existing.container, tunAvailable: devices.some(d => String(d.PathInContainer || '') === '/dev/net/tun'), reused: true };
@@ -176,24 +229,10 @@ async function createMaintenanceContainer(serverUuid, serverInfo) {
     let tunAvailable = false;
     try { tunAvailable = fs.statSync('/dev/net/tun').isCharacterDevice(); } catch (_) { tunAvailable = false; }
 
-    const maintenanceVolumeName = 'falix-maint-data-' + serverUuid;
-    try {
-        await docker.createVolume({
-            Name: maintenanceVolumeName,
-            Labels: {
-                'com.falix.terminal.maintenance-data': 'true',
-                'com.falix.terminal.server_uuid': serverUuid
-            }
-        });
-    } catch (error) {
-        // Docker returns 409 when the persistent per-server volume already exists.
-        if (Number(error && error.statusCode) !== 409) throw error;
-    }
-
     const hostConfig = {
         Mounts: [
             { Type: 'bind', Source: serverVolume.Source, Target: '/home/container', ReadOnly: false },
-            { Type: 'volume', Source: maintenanceVolumeName, Target: '/mnt/falix-maintenance', ReadOnly: false }
+            { Type: 'bind', Source: maintenanceFilesPath, Target: '/mnt/falix-maintenance', ReadOnly: false }
         ],
         NetworkMode: networkMode,
         CapDrop: ['ALL'],
@@ -295,7 +334,7 @@ async function openContainerShell(ws, claims) {
             sendJson(ws, {
                 type: 'notice',
                 maintenanceRunning: false,
-                message: stopped ? 'Maintenance stopped. Its container filesystem, installed packages and /mnt/falix-maintenance files have been saved for Resume.' : 'No maintenance container was running.'
+                message: stopped ? 'Maintenance stopped. The helper filesystem and installed packages are kept for Resume; saved files in /home/container/.falix-maintenance remain with the server files.' : 'No maintenance container was running.'
             });
             setTimeout(() => { if (ws.readyState === WebSocket.OPEN) ws.close(1000, 'Maintenance stopped'); }, 100);
             return;
@@ -337,7 +376,7 @@ async function openContainerShell(ws, claims) {
             AttachStderr: true,
             Tty: true,
             User: '0:0',
-            WorkingDir: '/home/container',
+            WorkingDir: mode === 'maintenance' ? '/home/container/.falix-maintenance' : '/home/container',
             Env: ['TERM=xterm-256color', 'COLORTERM=truecolor']
         });
 
@@ -354,7 +393,7 @@ async function openContainerShell(ws, claims) {
                 message: (info.State && info.State.Running
                     ? 'Persistent maintenance container is running alongside the game server.'
                     : 'Persistent maintenance container is running while the game server remains stopped.')
-                    + ' /home/container is shared with the game server. Maintenance packages and files persist when stopped; use /mnt/falix-maintenance for files that must survive even if the helper container is rebuilt.'
+                    + ' /home/container is shared with the game server. Save your files in /home/container/.falix-maintenance (also available at /mnt/falix-maintenance); this folder is stored with the server files and survives Stop/Resume or helper rebuilds.'
                     + (maintenanceTunAvailable ? ' /dev/net/tun is available in this helper.' : ' Host /dev/net/tun is unavailable.')
             });
         } else {
