@@ -269,7 +269,7 @@ if [ -r "$PIDFILE" ]; then
     PID="$(cat "$PIDFILE" 2>/dev/null || true)"
     if [ -n "$PID" ] && kill -0 "$PID" 2>/dev/null \
         && [ -r "/proc/$PID/cmdline" ] \
-        && tr '\\000' ' ' < "/proc/$PID/cmdline" | grep -q '[t]ailscaled'; then
+        && tr '\000' ' ' < "/proc/$PID/cmdline" | grep -q '[t]ailscaled'; then
         attempt=0
         while [ "$attempt" -lt 10 ]; do
             if [ -S "$SOCKET" ] && "$CLI" --socket="$SOCKET" status >/dev/null 2>&1; then
