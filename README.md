@@ -49,6 +49,46 @@ The old custom Falix Modrinth Mods page, JavaScript, API route and controller ha
 
 For a separate Modrinth **Plugins** page, installer menu option **6** downloads and verifies upstream [Modrinth Browser v1.2.3](https://github.com/fernsehheft/BluePrint-Free-Plugins-Extension), then installs it through Blueprint. It targets Blueprint `beta-2026-08` and requires Node.js 22 or newer. Menu option **7** removes that separate extension. This third-party page is for server plugin JARs, not a replacement custom Falix Mods manager.
 
+## Falix-style container Shell
+
+Theme version 1.8.0 adds a **Shell** tab next to the existing Console on each server page. Console commands still go to the game process; Shell opens a separate interactive Linux shell inside that server's Docker container.
+
+The panel-side install adds a short-lived token endpoint and the Shell UI. Each Wings node also needs the terminal bridge because the Panel itself does not have access to the node's Docker socket.
+
+### Install
+
+1. Update the theme from the panel host using installer menu option **3**:
+   ```bash
+   curl -fsSL https://raw.githubusercontent.com/dffdf-sv/falix-nodes-for-pteredactl-v1/main/install.sh | sudo bash
+   ```
+2. On the panel host, read the generated node secret:
+   ```bash
+   sudo cat /root/falix-terminal-secret.txt
+   ```
+   Keep this value private. It is the shared signing secret used to authorize Shell sessions.
+3. On **each Wings node**, run:
+   ```bash
+   curl -fsSL https://raw.githubusercontent.com/dffdf-sv/falix-nodes-for-pteredactl-v1/main/scripts/install-node-terminal.sh | sudo bash
+   ```
+   Enter the panel's HTTPS origin (for example `https://mintjava.duckdns.org`), the node's public FQDN (for example `mj-node.duckdns.org`), and paste the secret from step 2.
+4. Allow inbound TCP **8090** in the node's cloud/VPS firewall. The node installer adds the UFW rule automatically when UFW is active. The bridge uses the node's Let's Encrypt certificate at `/etc/letsencrypt/live/<node-fqdn>/`.
+
+### Behaviour and security
+
+- Shell sessions run inside the specific Pterodactyl server container, with its configured non-root container user and working directory `/home/container`. They do not provide a host shell or Docker commands.
+- The server must be running and its container image must include `/bin/sh`.
+- Only the server owner and root panel administrators can open Shell in this initial version. Subusers are denied because a shell can modify all server files, even when their normal file permissions are read-only.
+- Session tokens expire after 60 seconds and can only be used once. Sessions close when the browser disconnects or after 30 minutes without input.
+- The node bridge validates the Docker container name, Pterodactyl labels and server UUID before opening an exec session. It refuses containers configured to run as root.
+- The bridge runs as root on the Wings node because it needs the Docker socket. Protect `/etc/falix-terminal.env` and the panel secret; do not expose or share either one.
+- Shell command history is not yet recorded as a per-command audit log. Treat shell access as full file access for that server.
+
+To remove the bridge from a Wings node:
+```bash
+curl -fsSL https://raw.githubusercontent.com/dffdf-sv/falix-nodes-for-pteredactl-v1/main/scripts/uninstall-node-terminal.sh | sudo bash
+```
+Removing the panel theme does not automatically uninstall agents from remote nodes; run the uninstall command on each node separately.
+
 ## Networking panel
 
 The installer rebuilds Composer's optimized autoloader after installing the custom Networking/DNS API controller so Pterodactyl can resolve the `Pterodactyl\\Http\\Controllers\\Api` class.
