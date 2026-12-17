@@ -88,10 +88,9 @@ jobs:
           grep -F "falix-terminal.php" install.sh
           grep -F "theme/falix-terminal.js" install.sh
           grep -F "ContainerType" node-terminal/server.js
-          grep -F "function isRootContainerUser" node-terminal/server.js
           grep -F "function hasUnsafeHostAccess" node-terminal/server.js
           grep -F "WorkingDir: '/home/container'" node-terminal/server.js
-          grep -F "User: containerUser" node-terminal/server.js
+          grep -F "User: '0:0'" node-terminal/server.js
           grep -F "MAX_SESSIONS" node-terminal/server.js
           grep -F '"ws": "8.23.3"' node-terminal/package.json
           grep -F "systemctl restart falix-terminal.service" scripts/install-node-terminal.sh

@@ -26,17 +26,6 @@ const docker = new Docker({ socketPath: DOCKER_SOCKET });
 const activeServers = new Set();
 const usedNonces = new Map();
 
-function isRootIdentity(value) {
-    const identity = String(value || '').trim().toLowerCase();
-    return identity === 'root' || (/^\d+$/.test(identity) && Number(identity) === 0);
-}
-
-function isRootContainerUser(value) {
-    const parts = String(value || '').trim().split(':');
-    if (!parts[0] || isRootIdentity(parts[0])) return true;
-    return parts.length > 1 && isRootIdentity(parts[1]);
-}
-
 function hasUnsafeHostAccess(info) {
     const hostConfig = (info && info.HostConfig) || {};
     if (hostConfig.Privileged === true) return true;
@@ -171,18 +160,15 @@ async function openContainerShell(ws, claims) {
             throw new Error('Shell is disabled for containers using privileged mode, host namespaces, or a Docker socket mount.');
         }
 
-        const containerUser = String(info.Config && info.Config.User || '').trim();
-        if (isRootContainerUser(containerUser)) {
-            throw new Error('Shell access is disabled because this container does not declare a non-root user and group.');
-        }
-
+        // Run as UID/GID 0 inside this container's existing namespaces.
+        // This does not make the process root on the Wings host or add capabilities.
         exec = await container.exec({
             Cmd: ['/bin/sh', '-l'],
             AttachStdin: true,
             AttachStdout: true,
             AttachStderr: true,
             Tty: true,
-            User: containerUser,
+            User: '0:0',
             WorkingDir: '/home/container',
             Env: ['TERM=xterm-256color', 'COLORTERM=truecolor']
         });

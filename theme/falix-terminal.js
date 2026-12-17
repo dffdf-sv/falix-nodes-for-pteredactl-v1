@@ -215,7 +215,8 @@
                 terminalInstance.open(host);
                 fitAddon.fit();
                 terminalInstance.writeln('\x1b[1;34mFalix Shell\x1b[0m');
-                terminalInstance.writeln('Commands run inside this server container as its configured server user.');
+                terminalInstance.writeln('Commands run as root inside this server container only.');
+                terminalInstance.writeln('This is not root access to the Wings node or Docker host.');
                 terminalInstance.writeln('Type exit or use Close Shell to end this session.\r\n');
 
                 socket = new WebSocket(credentials.socket_url + '?token=' + encodeURIComponent(credentials.token));
